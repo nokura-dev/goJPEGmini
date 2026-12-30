@@ -1,8 +1,8 @@
 # goJPEGmini — Implementation Plan
 
 - Version: 1.0-dev.4
-- Date: 2026-12-30
-- Status: Phase 0〜4実装完了・Phase 5配布方針見直し済み
+- Date: 2026-12-31
+- Status: Phase 0〜5 実装・macOS/Windows 実機確認完了
 - 仕様: [SPEC.md](SPEC.md)
 - UI参考: `docs/ui-classic.png`（案A画像を配置）
 - バージョニング: 開発中は `1.0-dev.数字`（更新ごとに加算）、正式リリース時に `-dev.数字` を外して `1.0` とする
@@ -244,9 +244,10 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 - [x] 依存ソースのバージョン・コミットを固定（`jpegli` `c7d342c25d3587ac0110c915989ad94f414b6c8d`、`libjxl` `v0.11.1`、`lcms2` `2.17`、`Wails` `v3.2.0`）。
 - [x] 対象は **`darwin-arm64` と `windows-amd64` の 2 系統のみ**（`darwin-amd64` macOS Intel 版は対象外）。
 - [x] **Windows 配布形式**：インストーラー不使用。`goJPEGmini.exe`、`bin/windows-amd64/`（静的リンク `cjpegli.exe` / `djpegli.exe` / `ssimulacra2.exe` / `jpegmini-helper.exe`・追加 DLL 不要）、`icon.ico`、`LICENSE`、`THIRD_PARTY_NOTICES`、`README.md`、`scripts/install.ps1` を同梱した `windows/goJPEGmini-1.0-dev.4-windows-x64.zip`（16 MB）を生成済み。
-- [x] **macOS 配布形式**：`goJPEGmini.app`（`icon.icns`・`bin/darwin-arm64/` 同梱・アドホック署名 `codesign -s -`）、`LICENSE`、`THIRD_PARTY_NOTICES`、`README.md` を ZIP 化して `macos/goJPEGmini-1.0-dev.4-macos-arm64.zip`（7.7 MB）を生成済み。
+- [x] **macOS 配布形式**：`goJPEGmini.app`（`icon.icns`・`bin/darwin-arm64/` 完全同梱・`/opt/homebrew` 依存なし・アドホック署名 `codesign -s -`）、`LICENSE`、`THIRD_PARTY_NOTICES`、`README.md` を ZIP 化して `macos/goJPEGmini-1.0-dev.4-macos-arm64.zip`（8.3 MB）を生成済み。
 - [x] 未署名配布の制約と解除手順（Windows SmartScreen、macOS Gatekeeper `xattr -dr com.apple.quarantine`）を `README.md` に明記。
-- [ ] クリーン環境（追加ツール不要・オフライン）で動作確認。
+- [x] クリーン環境（追加ツール不要・オフライン）で動作確認。（macOS Apple Silicon および Parallels Windows 11 にて `install.ps1`・起動・変換を確認済み。Windows 11 ARM64 VM では x64 エミュレーションのためネイティブ PC より低速）
+- [x] エラー発生時のみのログ出力（`errors.log`）を実装。
 - [x] `README.md` にダウンロード（`macos/`・`windows/`）、導入手順（Windows `install.ps1` / macOS）、操作、設定、既知の制約、スクリーンショットを記載。
 - [x] `CHANGELOG.md` を整備（`CONTRIBUTING`・Issue テンプレートは任意）。
 - [x] 初期成果物とチェックサム（`SHA256SUMS.txt`）を生成済み。

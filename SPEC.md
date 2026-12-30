@@ -1,8 +1,8 @@
 # goJPEGmini — Software Specification
 
 - Version: 0.6
-- Date: 2026-12-30
-- Status: Phase 0〜4実装完了・Phase 5配布方針確定
+- Date: 2026-12-31
+- Status: Phase 0〜5実装・macOS/Windows実機確認完了
 
 ## 1. 目的
 

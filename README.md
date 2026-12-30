@@ -2,7 +2,7 @@
 
 指定した最大長辺まで JPEG 画像を縮小し、人間の知覚画質を維持しながらファイル容量を最小化するオフラインのデスクトップアプリケーションです。
 
-> **Status:** Phase 0〜4 完了（`1.0-dev.4` / Phase 5 配布準備中）  
+> **Status:** Phase 0〜5 実装・実機確認完了（`1.0-dev.4`）  
 > 詳細は [SPEC.md](SPEC.md) および [PLAN.md](PLAN.md) を参照してください。
 
 ![goJPEGmini UI](docs/ui-light-color.png)
@@ -21,13 +21,16 @@
 - **Windows** x64 (`windows-amd64`)
 - **macOS** Apple Silicon (`darwin-arm64`) ※ Intel 版は対象外
 
-## 配布・インストール（予定）
+## 配布・インストール
 
-ビルド済みアーカイブはリポジトリ直下の `macos/`・`windows/` フォルダに掲載します（macOS 上でクロスビルドして ZIP 化）。
+ビルド済みアーカイブはリポジトリ直下の `macos/`・`windows/` フォルダに掲載しています（macOS 上でクロスビルドして ZIP 化）。
 
-- **Windows (`windows/goJPEGmini-<version>-windows-x64.zip`)**: インストーラーではなく、同梱の PowerShell スクリプト `install.ps1` を実行すると、ユーザープロファイル内のアプリフォルダへ配置しスタートメニューへ登録します（管理者権限不要）。
-- **macOS (`macos/goJPEGmini-<version>-macos-arm64.zip`)**: 展開後、未署名（アドホック署名）のため初回起動時に Gatekeeper でブロックされる場合は `xattr -dr com.apple.quarantine <展開先>` を実行してください。
+- **Windows (`windows/goJPEGmini-1.0-dev.4-windows-x64.zip`)**: インストーラーではなく、同梱の PowerShell スクリプト `install.ps1` を実行すると、ユーザープロファイル内のアプリフォルダへ配置しスタートメニューへ登録します（管理者権限不要）。アンインストールは `.\install.ps1 -Uninstall`。
+- **macOS (`macos/goJPEGmini-1.0-dev.4-macos-arm64.zip`)**: 展開後、未署名（アドホック署名）のため初回起動時に Gatekeeper でブロックされる場合は `xattr -dr com.apple.quarantine <展開先>` を実行してください。
 - **Windows SmartScreen**: 未署名のため警告が表示された場合は「詳細情報」→「実行」で起動できます。
+- **エラーログ**: 変換エラー発生時のみ、以下に詳細を出力します（正常時は作成されません）。
+  - Windows: `%APPDATA%\goJPEGmini\errors.log`
+  - macOS: `~/Library/Application Support/goJPEGmini/errors.log`
 
 ## 技術構成
 

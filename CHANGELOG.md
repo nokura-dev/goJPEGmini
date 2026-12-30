@@ -10,7 +10,12 @@ During development, versions follow `1.0-dev.N`. The suffix will be dropped for 
 - Cross-platform CGO-free P-core auto-detection (`hw.perflevel0.physicalcpu` on macOS, `GetLogicalProcessorInformationEx` `EfficiencyClass` on Windows).
 - Animated staggered photo thumbnail stack (one photo every `380 ms`, auto-accelerating to `220 ms` under backlog, `560 px / Q62`, zero double JPEG decode).
 - Multi-resolution transparent app icons (`assets/icon.icns`, `assets/icon.ico`, `assets/icon.png`).
-- Phase 5 distribution assets: `THIRD_PARTY_NOTICES`, `CHANGELOG.md`, `scripts/install.ps1`, `scripts/release.sh`.
+- Phase 5 distribution assets: `THIRD_PARTY_NOTICES`, `CHANGELOG.md`, `scripts/install.ps1`, `scripts/release.sh`, root `macos/` and `windows/` release ZIPs, `SHA256SUMS.txt`.
+- Error-only diagnostic logging (`errors.log` in `%APPDATA%\goJPEGmini\` on Windows and `~/Library/Application Support/goJPEGmini/` on macOS; not created when 0 errors occur).
+
+### Fixed
+- macOS `.app` bundle missing `ssimulacra2` and referencing absolute `/opt/homebrew/` dylib paths (`libgif`, `libjpeg.8`, `libpng16.16`); now fully self-contained with `@rpath` and ad-hoc signed.
+- Windows `jpegmini-helper.exe` failing to decode candidate JPEGs when built without external `libjpeg`; switched to statically linked `jxl::extras::DecodeJpeg` (`jpegli`) and binary stdio mode (`_O_BINARY`).
 
 ### Changed
 - 100-image benchmark (`test/bench/`, cooled MacBook Air M4, 4 P-cores): **34.89 s** CLI / **43 s** GUI (beating JPEGmini's **49 s**), 100/100 `SSIMULACRA2 ≥ 88`, 86.30% reduction.

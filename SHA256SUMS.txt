@@ -1,2 +1,2 @@
-ff18026937700c72114c58772ee13fa25981f033b9601359d3ca033acbbb58e4  macos/goJPEGmini-1.0-dev.4-macos-arm64.zip
-09854a00a46d9f65d80e6bd91b98f3473c83bc578fe267a40be5939100408e2b  windows/goJPEGmini-1.0-dev.4-windows-x64.zip
+e6d6409b62ba8abc6ba2aee4b94516e8f5c5aec2b7f80c4d72a15f091fcbdb6a  macos/goJPEGmini-1.0-dev.4-macos-arm64.zip
+7340339149c6bae5572071fa1de44bacae91c94b5725ad365940ff5d41234d31  windows/goJPEGmini-1.0-dev.4-windows-x64.zip

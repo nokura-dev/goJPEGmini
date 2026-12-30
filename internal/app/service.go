@@ -572,6 +572,7 @@ func (s *Service) handleJobResult(jr jobs.JobResult) {
 		s.batchWarnings += len(jr.Result.Warnings)
 	case jobs.StateFailed:
 		s.batchErrors++
+		s.appendErrorLogLocked(s.batchID, jr.Job.SourcePath, jr.Err)
 	}
 
 	batchID := s.batchID
@@ -643,6 +644,32 @@ func (s *Service) handleJobResult(jr jobs.JobResult) {
 		Warnings:      warnings,
 		Message:       msg,
 	})
+}
+
+func (s *Service) appendErrorLogLocked(batchID int, sourcePath string, jobErr error) {
+	if jobErr == nil {
+		return
+	}
+	var logDir string
+	if s.configPath != "" {
+		logDir = filepath.Dir(s.configPath)
+	} else if dir, err := os.UserConfigDir(); err == nil {
+		logDir = filepath.Join(dir, "goJPEGmini")
+	}
+	if logDir == "" {
+		return
+	}
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return
+	}
+	logPath := filepath.Join(logDir, "errors.log")
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "[%s] batch=%d file=%s error=%v\n",
+		time.Now().Format(time.RFC3339), batchID, sourcePath, jobErr)
 }
 
 func (s *Service) computeAggregatedFractionLocked() float64 {

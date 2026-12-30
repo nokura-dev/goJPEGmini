@@ -33,6 +33,10 @@ The following third-party software and libraries are used or bundled with goJPEG
 - Repository: https://github.com/libjpeg-turbo/libjpeg-turbo
 - License: IJG License / Modified (3-clause) BSD License / zlib License
 
+### 7. libpng & giflib (bundled dylibs on macOS)
+- `libpng` (`1.6`) — libpng License (zlib-style permissive)
+- `giflib` (`7.x`) — MIT License
+
 ## Go Dependencies (see `go.mod` / `go.sum`)
 
 ### 7. Wails v3 (`github.com/wailsapp/wails/v3`)

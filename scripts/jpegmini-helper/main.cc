@@ -29,6 +29,7 @@
 
 #include "lib/extras/codec.h"
 #include "lib/extras/dec/decode.h"
+#include "lib/extras/dec/jpegli.h"
 #include "lib/extras/enc/jpegli.h"
 #include "lib/extras/packed_image.h"
 #include "lib/extras/packed_image_convert.h"
@@ -96,10 +97,18 @@ EvalResult RunEval(JxlMemoryManager* mm, const jxl::extras::PackedPixelFile& ppf
     return res;
   }
 
-  jxl::CodecInOut cand_io{mm};
-  if (!jxl::SetFromBytes(jxl::Bytes(res.jpeg), jxl::extras::ColorHints(),
-                         &cand_io)) {
+  jxl::extras::PackedPixelFile cand_ppf;
+  jxl::extras::JpegDecompressParams dparams;
+  dparams.output_data_type = JXL_TYPE_UINT8;
+  dparams.force_rgb = true;
+  if (!jxl::extras::DecodeJpeg(res.jpeg, dparams, nullptr, &cand_ppf)) {
     res.err = "Decode candidate JPEG failed";
+    return res;
+  }
+  jxl::CodecInOut cand_io{mm};
+  if (!jxl::extras::ConvertPackedPixelFileToCodecInOut(cand_ppf, nullptr,
+                                                       &cand_io)) {
+    res.err = "Convert candidate PPF failed";
     return res;
   }
   auto msssim_or = ComputeSSIMULACRA2(ref_io.Main(), cand_io.Main());
