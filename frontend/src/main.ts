@@ -56,7 +56,7 @@ const winCloseBtn = document.getElementById("btn-win-close") as HTMLButtonElemen
 let currentSettings: Settings = {
   outputDirectory: "",
   maxLongEdge: 1600,
-  targetScore: 90,
+  targetScore: 88,
   metadataMode: MetadataMode.MetadataKeep,
 };
 let isProcessing = false;

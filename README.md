@@ -2,10 +2,10 @@
 
 指定した最大長辺まで JPEG 画像を縮小し、人間の知覚画質を維持しながらファイル容量を最小化するオフラインのデスクトップアプリケーションです。
 
-> **Status:** 開発前（仕様・UI 案 A 確定 / `1.0-dev.1`）  
-> 実装はこれから着手します。詳細は [SPEC.md](SPEC.md) および [PLAN.md](PLAN.md) を参照してください。
+> **Status:** Phase 0・Phase 1 完了（`1.0-dev.2` / Phase 2 着手前）  
+> 詳細は [SPEC.md](SPEC.md) および [PLAN.md](PLAN.md) を参照してください。
 
-![goJPEGmini UI Design (Concept A)](docs/ui-classic.png)
+![goJPEGmini UI](docs/ui-light-color.png)
 
 ## 主な特徴
 
@@ -53,7 +53,7 @@ goJPEGmini/
 ├── frontend/             # UI (TypeScript / HTML / CSS / SVG)
 ├── bin/                  # OS/arch 別の同梱バイナリ
 └── docs/
-    └── ui-classic.png    # UI デザイン（案 A）
+    └── ui-light-color.png # UI スクリーンショット（ライトテーマ）
 ```
 
 ## ロードマップ

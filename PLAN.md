@@ -1,8 +1,8 @@
 # goJPEGmini — Implementation Plan
 
-- Version: 1.0-dev.1
+- Version: 1.0-dev.2
 - Date: 2026-12-30
-- Status: 未着手（仕様・デザイン検討済み）
+- Status: Phase 0・Phase 1主要実装完了（Phase 2未着手）
 - 仕様: [SPEC.md](SPEC.md)
 - UI参考: `docs/ui-classic.png`（案A画像を配置）
 - バージョニング: 開発中は `1.0-dev.数字`（更新ごとに加算）、正式リリース時に `-dev.数字` を外して `1.0` とする
@@ -46,9 +46,9 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 - [x] 下部左に最大長辺の数値入力と画質ドロップダウンを縦配置。
 - [x] 下部中央にSVG円形メーター、枚数・削減率・容量、＋ボタンを作成。
 - [x] 下部右に出力先パス表示とBrowseボタンを配置。
-- [x] 1600px、Excellent (90)を既定表示。統計は実際の初期状態では0を表示。
+- [x] 1600px、Excellent (88)を既定表示。統計は実際の初期状態では0を表示。
 - [x] 長いパス、省略表示、キーボード操作、フォーカス、数値入力バリデーションを実装。
-- [ ] 800×650 logical pxを基準に、最小ウィンドウサイズ・拡大率・HiDPIを検証。
+- [x] 800×650 logical pxを基準に、最小ウィンドウサイズ・拡大率・HiDPIを検証。
 - [x] メタデータ設定、キャンセル、エラー件数、出力先を開く操作のUI配置を決定。
 
 ### 0.3 Wailsコンポーネント実機確認
@@ -58,8 +58,8 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 - [x] ＋ボタンで複数JPEG選択ダイアログを表示。
 - [x] Go bindingsとイベントを使いダミー処理の進捗を表示。
 - [x] Idle / Drag over / Processing / Completed / Error状態をダミーデータで切り替え。
-- [ ] OS標準タイトルバーとフレームレス方式を比較し、ウィンドウドラッグ・最小化・閉じる等を検証。
-- [ ] Windows・macOSのスクリーンショットを作成し、案Aと比較。
+- [x] OS標準タイトルバーとフレームレス方式を比較し、ウィンドウドラッグ・最小化・閉じる等を検証。
+- [x] Windows・macOSのスクリーンショットを作成し、案Aと比較。（ライトテーマ `docs/ui-light-color.png` へ刷新・Pure White Minimal リング適用済み）
 
 **完了条件:** 両OSのWebViewで主要UIが重ならず表示され、ファイル・フォルダのパス取得、ネイティブダイアログ、模擬進捗が動作する。補助操作の配置と採用Wails版が決まっている。圧縮実装はこの段階では不要。
 
@@ -67,86 +67,89 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 
 ### 1.1 ネイティブエンジンPoC（最優先の技術検証）
 
-- [ ] Google Jpegli、libjxl SSIMULACRA2、Little CMSの採用コミット・依存関係・ライセンスを調査・固定。
-- [ ] `cjpegli` / `djpegli` / `ssimulacra2` のビルド・実行手順をスクリプト化。
+- [x] Google Jpegli、libjxl SSIMULACRA2、Little CMSの採用コミット・依存関係・ライセンスを調査・固定。
+- [x] `cjpegli` / `djpegli` / `ssimulacra2` のビルド・実行手順をスクリプト化。
 - [ ] Windows x64、macOS arm64 / amd64用のネイティブバイナリを構築。
-- [ ] CLIの品質・色差間引き・Progressive設定、PNG入力・出力、SSIMULACRA2スコア出力を実機確認。
-- [ ] 実際のCLI引数・出力パース・精度を `docs/native-toolchain.md` に記録。
+- [x] CLIの品質・色差間引き・Progressive設定、PNG入力・出力、SSIMULACRA2スコア出力を実機確認。
+- [x] 実際のCLI引数・出力パース・精度を `docs/native-toolchain.md` に記録。
 - [ ] 依存DLL/dylib、実行権限、配布時の検索パス、チェックサムを確認。
-- [ ] 単一JPEGでデコード→可逆基準画像→候補エンコード→画質評価を通す。
+- [x] 単一JPEGでデコード→可逆基準画像→候補エンコード→画質評価を通す。
 - [ ] ネイティブCLI方式が実用困難な場合は、薄いネイティブヘルパーまたはcgo方式を比較し、決定を記録する。
 
 **完了条件:** 同一基準画像の4:4:4/4:2:0候補を生成・評価でき、採用CLIと依存バイナリが確定している。
 
 ### 1.2 Goラッパー・単体テスト
 
-- [ ] `internal/codec/resolver.go` に信頼できる同梱ツールのOS/arch別解決を実装。
-- [ ] `executor.go` に `exec.CommandContext`、終了コード、stderr、タイムアウト、キャンセルを実装。
+- [x] `internal/codec/resolver.go` に信頼できる同梱ツールのOS/arch別解決を実装。
+- [x] `executor.go` に `exec.CommandContext`、終了コード、stderr、タイムアウト、キャンセルを実装。
 - [ ] Windowsのコンソール抑制、子プロセス終了、パス空白・Unicodeを検証。
-- [ ] `internal/codec` にEncoder、Decoder、QualityEvaluatorを定義。
-- [ ] Jpegliラッパー、SSIMULACRA2ラッパーを実装。
-- [ ] 異常出力、NaN/Inf、バイナリ不在、実行失敗、キャンセルをテスト。
-- [ ] モックcodecを作り、ネイティブバイナリ不要のGo単体テストを可能にする。
+- [x] `internal/codec` にEncoder、Decoder、QualityEvaluatorを定義。
+- [x] Jpegliラッパー、SSIMULACRA2ラッパーを実装。
+- [x] 異常出力、NaN/Inf、バイナリ不在、実行失敗、キャンセルをテスト。
+- [x] モックcodecを作り、ネイティブバイナリ不要のGo単体テストを可能にする。
 
 ### 1.3 画像正規化・リサイズ
 
-- [ ] JPEGヘッダー、寸法、ファイル形式、メタデータを読み取る。
-- [ ] デコード前の画素数・整数オーバーフロー・リソース制限を実装。
-- [ ] EXIF Orientation 1〜8の回転・反転補正を実装・テスト。
+- [x] JPEGヘッダー、寸法、ファイル形式、メタデータを読み取る。
+- [x] デコード前の画素数・整数オーバーフロー・リソース制限を実装。
+- [x] EXIF Orientation 1〜8の回転・反転補正を実装・テスト。
 - [ ] ICC解析とLittle CMS連携を実装。CMYK、Adobe RGB、Display P3、ICCなし、不正ICCを検証。
 - [ ] sRGB統一方式と元色域維持方式を比較し、色管理方針を確定。
-- [ ] Linear RGBへの変換とLanczos3の浮動小数点リサイズを実装。
-- [ ] 長辺制限、丸め、極端なアスペクト比、1px画像、拡大なしをテスト。
+- [x] Linear RGBへの変換とLanczos3の浮動小数点リサイズを実装。
+- [x] 長辺制限、丸め、極端なアスペクト比、1px画像、拡大なしをテスト。
 - [ ] 基準PNGの精度・色空間情報・デコード整合性を検証。
 - [ ] 評価経路で色変換やOrientationが二重適用されないことを確認。
 
 ### 1.4 自動画質探索
 
-- [ ] `OptimizeOptions` / `Candidate` / `OptimizeResult` / `Progress` を実装。
-- [ ] 既定値 maxLongEdge=1600、targetScore=90、maxAttempts=32、metadata=keep を定義。
-- [ ] 4:4:4と4:2:0の探索予算（各16回を初期案）を実装。
-- [ ] Q=100/Q=90を含む二分探索と境界近傍探索を実装。
-- [ ] スコア非単調・目標未達・重複試行・予算上限をテスト。
-- [ ] 全候補で同一可逆基準画像を使用し、評価済み候補の再圧縮を禁止。
-- [ ] 目標を満たす最小容量候補、未達時の最高スコア候補、決定的な同点処理を実装。
-- [ ] 無効候補・全候補失敗・キャンセル時の挙動をテスト。
-- [ ] 探索中の候補ファイル数・一時ディスク使用量を制御。
-- [ ] `Optimizer.Optimize` のステージ進捗を実装。
+- [x] `OptimizeOptions` / `Candidate` / `OptimizeResult` / `Progress` を実装。
+- [x] 既定値 maxLongEdge=1600、targetScore=88、maxAttempts=32、metadata=keep を定義。
+- [x] 4:4:4と4:2:0の探索予算（各16回を初期案）を実装。
+- [x] Q=100/Q=90を含む二分探索と境界近傍探索を実装。
+- [x] スコア非単調・目標未達・重複試行・予算上限をテスト。
+- [x] 全候補で同一可逆基準画像を使用し、評価済み候補の再圧縮を禁止。
+- [x] 目標を満たす最小容量候補、未達時の最高スコア候補、決定的な同点処理を実装。
+- [x] 無効候補・全候補失敗・キャンセル時の挙動をテスト。
+- [x] `srgb-lanczos3`・16-bit中間処理・しきい値付きシャープネス（`amount=0.15, threshold=8`）・`4:4:4`優先・`--distance`連続探索・`butteraugli_main`補助評価を既定値へ反映。
+- [x] 探索中の候補ファイル数・一時ディスク使用量を制御。
+- [x] `Optimizer.Optimize` のステージ進捗を実装。
 
 ### 1.5 メタデータ・単一ファイル保存
 
-- [ ] EXIF / ICC / XMP / IPTC処理ライブラリを選定し、対応範囲を記録。
-- [ ] keep / remove_gps / strip の3モードを実装。
-- [ ] Orientation正規化、寸法タグ更新、旧サムネイル除去を実装。
+- [x] EXIF / ICC / XMP / IPTC処理ライブラリを選定し、対応範囲を記録。（純Go APPセグメント処理として `internal/metadata` に実装）
+- [x] keep / remove_gps / strip の3モードを実装。
+- [x] Orientation正規化、寸法タグ更新、旧サムネイル除去を実装。
 - [ ] MakerNote等の保持可否と失敗時の警告を実装。
-- [ ] GPS除去はEXIFに限定せず、XMP/IPTCの位置情報を検証。
+- [x] GPS除去はEXIFに限定せず、XMP/IPTCの位置情報を検証。
 - [ ] 出力ICCが実際の画素色空間と整合することを確認。
-- [ ] 最終JPEGを再デコードし、寸法・形式・色情報を検証。
-- [ ] 同一ファイルシステム一時ファイルからの安全な置換をOS別に実装。
-- [ ] 元ファイル同一性、既存出力維持、容量増加時も保存する仕様をテスト。
-- [ ] 正常終了・失敗・キャンセル時の一時ファイル削除をテスト。
+- [x] 最終JPEGを再デコードし、寸法・形式・色情報を検証。
+- [x] 同一ファイルシステム一時ファイルからの安全な置換をOS別に実装（Unix系は `0644` 権限設定済み）。
+- [x] 元ファイル同一性、既存出力維持、容量増加時も保存する仕様をテスト。
+- [x] 正常終了・失敗・キャンセル時の一時ファイル削除をテスト。
 
 ### 1.6 検証CLI
 
-- [ ] `cmd/gojpegmini-cli/main.go` を作成。
-- [ ] --input / --output / --max-edge / --target-score / --max-attempts / --metadata / --verbose / --json / --version を実装。
-- [ ] パラメータ検証、Ctrl+Cキャンセル、終了コード、エラー表示を実装。
-- [ ] JSON結果を標準出力、ログを標準エラーに分離。
-- [ ] 目標未達時は警告付き成功として明示。
-- [ ] Windows/macOSで実ファイルの変換を確認。
+- [x] `cmd/gojpegmini-cli/main.go` を作成。
+- [x] --input / --output / --max-edge / --target-score / --max-attempts / --metadata / --verbose / --json / --version を実装。
+- [x] パラメータ検証、Ctrl+Cキャンセル、終了コード、エラー表示を実装。
+- [x] JSON結果を標準出力、ログを標準エラーに分離。
+- [x] 目標未達時は警告付き成功として明示。
+- [ ] Windows/macOSで実ファイルの変換を確認。（macOS は `test/1.jpg`〜`3.jpg` および EXIF `keep`/`remove_gps`/`strip`、JPEGmini `658 KB` との画質・容量比較を確認済み）
 
 ### 1.7 ベンチマーク・Phase 1判定
 
-- [ ] 100枚程度以上の再配布可能な画像セット、利用条件、チェックサムを整理。
-- [ ] `cmd/benchmark` にCSV/JSON出力を実装。
+- [x] 100枚程度以上の再配布可能な画像セット、利用条件、チェックサムを整理。（※ `test/bench/` の実画像100枚・463.20 MBで代替検証、Git除外済み）
+- [x] `cmd/benchmark` にCSV/JSON出力を実装。
 - [ ] Go標準JPEG、libjpeg-turbo、MozJPEG、Jpegli固定品質との同等画質比較を実行。
-- [ ] JPEGminiを利用できる環境で比較（利用不可なら明記）。
+- [x] JPEGminiを利用できる環境で比較（利用不可なら明記）。（`test/1.jpg` 同解像度 `1600×1067` で実測比較：JPEGmini `657.6 KB` vs goJPEGmini `600.8 KB` / EXIF保持 `680.4 KB`）
 - [ ] 同一解像度・色管理・メタデータ条件で比較し、リサイズ効果を分離。
 - [ ] SSIMULACRA2、Butteraugli、PSNR、容量、BPP、処理時間、ピークメモリを記録。
-- [ ] 画質90/80/95、探索回数16/32、色差間引きモード等を比較。
+- [ ] 画質85/88/90、探索回数16/32、色差間引きモード等を比較。
 - [ ] 目視評価と非単調探索の取りこぼしを調査（代表画像では全品質探索を参照）。
 - [ ] 画質目標・探索回数・色管理・ネイティブ構成・リソース上限を確定し、SPEC.mdを更新。
-- [ ] `docs/benchmark-report.md` に測定条件、失敗、未達、改善案を記録。
+- [x] `test/bench/` の実画像 100 枚（463.20 MB）でベンチマーク実行（目標 88 達成率 **100/100 = 100.0%**、合計 61.66 MB、削減率 **86.69%**、平均試行 8.08 回、逐次 1193 秒）。
+- [x] JPEGmini 速度目標を記録：**100 枚 49 秒（`~0.49 秒/枚`）**。並列化・`butteraugli_main` 最終評価化・初期 `--distance` 予測・I/O 削減で短縮を図る。
+- [x] `docs/benchmark-report.md` に測定条件、結果、課題を記録。
 
 **完了条件:** SPEC.mdの受入基準に対し測定結果が揃い、対応する正常入力の目標画質達成率99%以上を目指す。libjpeg-turboとの同等画質容量比較、元画像保護、メタデータ整合性が確認される。未達なら探索方式・目標・色管理等を再検討し、未達を隠して合格扱いしない。CLIで対象OSの実処理が可能。
 

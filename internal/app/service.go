@@ -101,7 +101,7 @@ func NewService() *Service {
 		settings: Settings{
 			OutputDirectory: "", // Initial value is blank per SPEC.md
 			MaxLongEdge:     1600,
-			TargetScore:     90,
+			TargetScore:     88,
 			MetadataMode:    MetadataKeep,
 		},
 		stats: Statistics{
@@ -131,7 +131,7 @@ func (s *Service) SaveSettings(next Settings) (Settings, error) {
 	if next.MaxLongEdge < 1 {
 		return s.GetSettings(), fmt.Errorf("maxLongEdge must be a positive integer")
 	}
-	if next.TargetScore != 80 && next.TargetScore != 90 && next.TargetScore != 95 {
+	if next.TargetScore != 85 && next.TargetScore != 88 && next.TargetScore != 90 {
 		if next.TargetScore < 1 || next.TargetScore > 100 {
 			return s.GetSettings(), fmt.Errorf("targetScore must be between 1 and 100")
 		}

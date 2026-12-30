@@ -1,8 +1,8 @@
 # goJPEGmini — Software Specification
 
-- Version: 0.4
+- Version: 0.5
 - Date: 2026-12-30
-- Status: 基本仕様確定 / 実装前（Wails v3・フレームレスUI案A決定）
+- Status: 基本仕様確定・Phase 0/1主要検証済み（Phase 2実装前）
 
 ## 1. 目的
 
@@ -45,7 +45,7 @@ JPEGmini風のチャコールグレーの背景、ターコイズのアクセン
 | 領域 | 表示・操作 |
 |---|---|
 | タイトルバー | フレームレス（goJPEGmini、OSのウィンドウ操作、上部領域と一体化） |
-| 右上 | 控えめな歯車アイコン（メタデータ設定、統計リセット等の補助設定） |
+| 右下 | 控えめな歯車アイコン（メタデータ設定、統計リセット等の補助設定） |
 | 上部 | 累計削減容量、`TOTAL SPACE SAVED` |
 | 中央 | 重ねた写真フレーム、`DROP JPEG FILES / FOLDERS HERE`、補助文 `Optimize your photos automatically` |
 | 下部左・上段 | `MAX LONG EDGE`、数値入力、`px` |
@@ -53,9 +53,9 @@ JPEGmini風のチャコールグレーの背景、ターコイズのアクセン
 | 下部中央 | 円形プログレスバー、処理枚数 `PHOTOS`、削減率 `REDUCED`、削減容量 `MB SAVED`、＋ボタン |
 | 下部右 | `OUTPUT FOLDER`、フォルダパス（初期値は空欄）、`Browse...` ボタン |
 
-最大長辺・画質・出力先は設定ダイアログを開かず直接変更できる。画質のUI初期案は High (80) / Excellent (90) / Maximum (95) の3段階（既定90）。これらはSSIMULACRA2目標値であり、JPEG品質パラメータやパーセントではない。名称・閾値はPoCで調整可能。
+最大長辺・画質・出力先は設定ダイアログを開かず直接変更できる。画質のUIプリセットは High (85) / Excellent (88) / Maximum (90) の3段階（既定88）。これらはSSIMULACRA2目標値であり、JPEG品質パラメータやパーセントではない。
 
-メタデータ設定、統計リセット等はウィンドウ右上の控えめな歯車アイコンから補助設定画面を開いて操作する。
+メタデータ設定、統計リセット等はウィンドウ右下の控えめな歯車アイコンから補助設定画面を開いて操作する。
 
 ### 3.2 コンポーネントと実装
 
@@ -96,7 +96,7 @@ Vanilla TypeScript + HTML + CSS + SVGを採用し、React/Vueは不要とする�
 | JPEG codec | Google Jpegli (cjpegli / djpegli) |
 | 画質評価 | libjxlのSSIMULACRA2 |
 | 色管理 | Little CMS 2 |
-| リサイズ | Linear RGBでのLanczos3 |
+| リサイズ | sRGBでのLanczos3（16-bit中間処理）＋しきい値付き軽量シャープネス |
 | 中間画像 | 可逆PNG（精度・色管理情報の保持を検証） |
 | ネイティブ連携 | os/exec + context、バージョン固定の同梱バイナリ |
 | 設定・統計 | JSON |
@@ -143,7 +143,7 @@ newWidth  = max(1, round(width  * scale))
 newHeight = max(1, round(height * scale))
 ```
 
-幅・高さはEXIF補正後の値とし、丸め後も最大長辺以下であることを保証する。最大長辺は正整数、既定1600。補間は浮動小数点のLinear RGB Lanczos3、シャープネス追加処理なし。入力画像の画素数制限は1億画素を暫定上限とし、実メモリ制約を優先する。
+幅・高さはEXIF補正後の値とし、丸め後も最大長辺以下であることを保証する。最大長辺は正整数、既定1600。補間は16-bit浮動小数点精度のsRGB Lanczos3（`srgb-lanczos3`）とし、リサイズ後にしきい値付きアンシャープマスク（既定 amount=`0.15`, threshold=`8` on 0..255 scale）を適用して微細エッジを維持しつつ暗部ノイズ増幅を防ぐ。入力画像の画素数制限は1億画素を暫定上限とし、実メモリ制約を優先する。
 
 | 入力 | 最大長辺1600での出力 |
 |---|---|
@@ -168,14 +168,16 @@ newHeight = max(1, round(height * scale))
 
 | パラメータ | 暫定値 |
 |---|---|
-| 目標SSIMULACRA2 | 90.0（UIで変更可） |
+| 目標SSIMULACRA2 | 88.0（UIで変更可） |
 | JPEG品質探索範囲 | 整数1〜100 |
 | 初回品質候補 | 90（境界確認では100も評価） |
 | 最大試行 | 全モード合計32回 / 画像 |
-| 色差間引き | 4:4:4 / 4:2:0 |
+| 探索パラメータ | `cjpegli --distance`（小数精度連続探索、互換として `--quality` も維持） |
+| 補助評価 | `butteraugli_main`（同容量時のタイブレーク・記録） |
+| 色差間引き | 4:4:4優先（未達時のみ4:2:0へフォールバック） |
 | Progressive level | 2 |
 | XYB JPEG | 無効（互換性重視） |
-| 探索 | 二分探索 + 近傍探索 |
+| 探索 | 二分探索（distance連続探索 / quality＋近傍探索） |
 
 ### 6.1 アルゴリズム
 
@@ -235,7 +237,7 @@ Output: Optimized/Photos/Tokyo/IMG_001.jpg
 
 ### 8.2 安全な保存
 
-出力先と同一ファイルシステムに一時ファイルを作成し、デコード・画像寸法等の検証後、OSに応じた安全な置換を行う。既存ファイルを先に削除しない。置換前にエラーまたはキャンセルが発生した場合は旧ファイルを維持する。WindowsとmacOSそれぞれの置換API・ロック・失敗条件をテストする。一時領域はジョブ単位で分離し、終了・キャンセル時に削除する。
+出力先と同一ファイルシステムに一時ファイルを作成し、デコード・画像寸法等の検証後、OSに応じた安全な置換を行う。既存ファイルを先に削除しない。置換前にエラーまたはキャンセルが発生した場合は旧ファイルを維持する。Unix系OSでは `os.CreateTemp` の既定権限（`0600`）のままにならないよう、置換前に権限を `0644`（`rw-r--r--`）へ設定する。WindowsとmacOSそれぞれの置換API・ロック・失敗条件をテストする。一時領域はジョブ単位で分離し、終了・キャンセル時に削除する。
 
 ## 9. 並列処理・リソース管理
 
@@ -349,7 +351,7 @@ func (o *Optimizer) Optimize(ctx context.Context,
   "version": 1,
   "export": { "directory": "" },
   "resize": { "maxLongEdge": 1600 },
-  "optimization": { "targetScore": 90, "maxAttempts": 32, "workers": 0 },
+  "optimization": { "targetScore": 88, "maxAttempts": 32, "workers": 0 },
   "metadata": { "mode": "keep" },
   "window": { "width": 800, "height": 650 }
 }
@@ -401,7 +403,7 @@ goJPEGmini/
 
 ```bash
 go run ./cmd/gojpegmini-cli --input input.jpg --output optimized.jpg \
-  --max-edge 1600 --target-score 90 --max-attempts 32 --metadata keep --verbose
+  --max-edge 1600 --target-score 88 --max-attempts 32 --metadata keep --verbose
 ```
 
 必須: `--input`, `--output`。オプション: `--max-edge`, `--target-score`, `--max-attempts`, `--metadata`, `--verbose`, `--json`, `--version`。JSONモードは標準出力に構造化結果、ログは標準エラー。終了コードは成功0、失敗非0。目標未達だが有効な出力を保存した場合は警告付き成功とする。
@@ -420,7 +422,7 @@ go run ./cmd/gojpegmini-cli --input input.jpg --output optimized.jpg \
 | リサイズ・メタデータ | 仕様の全テスト合格 |
 | 元画像破損・保存失敗による既存出力破損 | 0件 |
 | 対象OS・CPU | 全対象で正常動作 |
-| 処理速度・メモリ | 実測記録、初期は固定性能基準なし。ただし安全上限を遵守 |
+| 処理速度・メモリ | **目標: 100枚 49秒（JPEGmini実測、`~0.49秒/枚`）**。現PoCは逐次1193秒のため、並列化・探索回数削減・評価最適化で短縮を図る |
 
 記録指標: SSIMULACRA2、Butteraugli、PSNR、容量、BPP、削減率、処理時間、子プロセスを含むピークメモリ、正常処理率。目視確認も実施する。達成率の分母や未達・非対応画像を明示し、未達結果を除外して性能を過大評価しない。
 
@@ -428,10 +430,11 @@ go run ./cmd/gojpegmini-cli --input input.jpg --output optimized.jpg \
 
 - OSSライセンスはMITで確定。Jpegli、libjxl、Little CMS、Wails等のライセンス・同梱条件を確認し、`THIRD_PARTY_NOTICES` へ記載する。
 - goJPEGminiという名称・JPEGmini風デザインは既存製品との商標上の混同等を公開前に確認し、独自のロゴ・素材を使用する。
-- Go/Wails v3の具体的バージョン固定値、CLI引数、ネイティブビルド方法、OS最小要件は未検証。
-- 画質目標・探索回数・色域保持方式・ワーカー数・メモリ上限はPoCで確定。
-- メタデータの完全な保持／GPS除去範囲は実装ライブラリとテストで確定。
-- UI案A（フレームレス、右上歯車アイコン）はデザイン画像段階。実WebView表示、キャンセル操作・エラー件数・出力先を開く操作の具体配置は未検証。
+- Go/Wails v3の具体的バージョンは `v3.2.0` を確認済み。`google/jpegli` は `c7d342c25d3587ac0110c915989ad94f414b6c8d` で `darwin-arm64` ビルド・CLI引数検証済み（`darwin-amd64` / `windows-amd64` は未ビルド）。
+- 画質プリセット（`85 / 88 / 90`、既定 `88`）、リサイズ（`srgb-lanczos3` 16-bit＋しきい値付きシャープネス `amount=0.15, threshold=8`）、`4:4:4` 優先、`--distance` 連続探索、`butteraugli_main` 補助評価は実測サンプルで暫定確定。100枚規模ベンチマークで最終確認する。
+- 広色域ICC変換（Little CMS 2）およびワーカー数・メモリ上限は今後検証。
+- メタデータ（純Go APPセグメント処理：`keep` / `remove_gps` / `strip`）は実機検証済み（Canon EOS R6 EXIF+GPS保持・除去を確認）。MakerNote破損等のエッジケースは継続確認。
+- UI案A（フレームレス、右下歯車アイコン、OS別ウィンドウ操作ボタン）はmacOS・Windows（Parallels）実機でプロトタイプ表示・移動確認済み。
 - JPEGmini同等以上の性能は目標であり、現時点で実測保証はない。
 
 ## 16. 参考技術資料

@@ -11,6 +11,9 @@ bin/
 build/bin/
 build/ios/xcode/wails-path.env
 
+# Local test images
+test/
+
 # Frontend
 frontend/dist/
 frontend/node_modules/

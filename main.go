@@ -37,7 +37,7 @@ func main() {
 		MinHeight:        600,
 		Frameless:        true,
 		EnableFileDrop:   true,
-		BackgroundColour: application.NewRGB(28, 30, 38),
+		BackgroundColour: application.NewRGB(242, 246, 251),
 		Mac: application.MacWindow{
 			CornerType:   application.MacWindowCornerTypeRounded,
 			CornerRadius: 14,
