@@ -83,8 +83,9 @@ type BatchCompletedEvent struct {
 
 // EngineStatus describes whether bundled native tools are available.
 type EngineStatus struct {
-	Ready   bool   `json:"ready"`
-	Message string `json:"message"`
+	Ready       bool   `json:"ready"`
+	Message     string `json:"message"`
+	WorkerCores int    `json:"workerCores"`
 }
 
 // ThumbnailEvent carries a lightweight completed-photo thumbnail for the animated stack.
@@ -164,6 +165,7 @@ func NewService() *Service {
 }
 
 func buildOptimizer() (*optimizer.Optimizer, EngineStatus) {
+	cores := jobs.ResolveWorkerCount(0)
 	opt, info, err := optimizer.NewDefaultOptimizer(optimizer.EngineConfig{
 		AllowPATHFallback: true,
 		UseExternalDecode: false, // Go stdlib JPEG decode directly to *image.YCbCr avoids temp PNG overhead
@@ -171,13 +173,13 @@ func buildOptimizer() (*optimizer.Optimizer, EngineStatus) {
 		UseHelper:         true,
 	})
 	if err != nil {
-		return nil, EngineStatus{Ready: false, Message: err.Error()}
+		return nil, EngineStatus{Ready: false, Message: err.Error(), WorkerCores: cores}
 	}
 	statusMsg := "Jpegli + SSIMULACRA2 ready"
 	if info.HasHelper {
 		statusMsg = "In-memory helper ready (fast mode)"
 	}
-	return opt, EngineStatus{Ready: true, Message: statusMsg}
+	return opt, EngineStatus{Ready: true, Message: statusMsg, WorkerCores: cores}
 }
 
 // Attach wires the Wails app and main window instances after creation.

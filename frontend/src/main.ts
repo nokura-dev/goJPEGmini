@@ -45,6 +45,7 @@ const modalStatsSummaryEl = document.getElementById("modal-stats-summary") as HT
 const resetStatsBtn = document.getElementById("btn-reset-stats") as HTMLButtonElement;
 
 const engineStatusEl = document.getElementById("engine-status-text") as HTMLDivElement;
+const workerCoresEl = document.getElementById("worker-cores-text") as HTMLDivElement;
 
 const macControls = document.getElementById("mac-controls") as HTMLDivElement;
 const macCloseBtn = document.getElementById("btn-mac-close") as HTMLButtonElement;
@@ -506,6 +507,10 @@ async function init(): Promise<void> {
     renderSettings(settings);
     renderStats(stats);
     engineStatusEl.textContent = engine.ready ? engine.message : `Unavailable: ${engine.message}`;
+    const cores = engine.workerCores || 0;
+    workerCoresEl.textContent = cores > 0
+      ? `${cores} performance core(s)`
+      : "Unknown";
   } catch (err) {
     console.error("Initial load failed:", err);
   }

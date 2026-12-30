@@ -100,6 +100,7 @@ export class BatchCompletedEvent {
 export class EngineStatus {
     "ready": boolean;
     "message": string;
+    "workerCores": number;
 
     /** Creates a new EngineStatus instance. */
     constructor($$source: Partial<EngineStatus> = {}) {
@@ -108,6 +109,9 @@ export class EngineStatus {
         }
         if (!("message" in $$source)) {
             this["message"] = "";
+        }
+        if (!("workerCores" in $$source)) {
+            this["workerCores"] = 0;
         }
 
         Object.assign(this, $$source);
