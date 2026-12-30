@@ -1,8 +1,8 @@
 # goJPEGmini — Implementation Plan
 
-- Version: 1.0-dev.3
+- Version: 1.0-dev.4
 - Date: 2026-12-30
-- Status: Phase 0〜3実装完了（実機GUI変換確認・Phase 4未着手）
+- Status: Phase 0〜4実装完了・Phase 5配布方針見直し済み
 - 仕様: [SPEC.md](SPEC.md)
 - UI参考: `docs/ui-classic.png`（案A画像を配置）
 - バージョニング: 開発中は `1.0-dev.数字`（更新ごとに加算）、正式リリース時に `-dev.数字` を外して `1.0` とする
@@ -26,7 +26,7 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 | 2 | アプリケーション基盤 | 再帰探索、キュー、安全な保存、設定・統計 | Phase 1 API |
 | 3 | GUI統合 | 自動処理、進捗、設定、エラー表示 | Phase 0〜2 |
 | 4 | 品質・クロスプラットフォーム検証 | 実測レポート、回帰テスト | Phase 3 |
-| 5 | OSS公開・配布 | CI/CD、インストーラー、README、ライセンス | Phase 4 |
+| 5 | OSS公開・配布 | ローカルビルドスクリプト、`macos/`・`windows/` ZIP配布、Windows `install.ps1`、README、ライセンス | Phase 4 |
 
 ## 3. Phase 0 — UI優先プロトタイプ
 
@@ -69,7 +69,7 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 
 - [x] Google Jpegli、libjxl SSIMULACRA2、Little CMSの採用コミット・依存関係・ライセンスを調査・固定。
 - [x] `cjpegli` / `djpegli` / `ssimulacra2` のビルド・実行手順をスクリプト化。
-- [ ] Windows x64、macOS arm64 / amd64用のネイティブバイナリを構築。
+- [x] Windows x64（`mingw-w64` 静的クロスビルド）および macOS `darwin-arm64` 用のネイティブバイナリを構築（macOS Intel は対象外）。
 - [x] CLIの品質・色差間引き・Progressive設定、PNG入力・出力、SSIMULACRA2スコア出力を実機確認。
 - [x] 実際のCLI引数・出力パース・精度を `docs/native-toolchain.md` に記録。
 - [ ] 依存DLL/dylib、実行権限、配布時の検索パス、チェックサムを確認。
@@ -219,7 +219,7 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 | 障害 | 書き込み不可、ディスク不足、ロック、タイムアウト、ツール不在、強制終了 |
 | 並列 | 追加ドロップ、キャンセル、同一出力、設定変更、競合 |
 | UI | 出力未設定、選択キャンセル、負の削減率、表示倍率、最小サイズ、キーボード |
-| 配布 | Windows x64、macOS Intel/Apple Silicon、クリーン環境、オフライン |
+| 配布 | Windows x64（`windows/` ZIP + `install.ps1`）、macOS Apple Silicon（`macos/` ZIP）、クリーン環境、オフライン |
 
 ### 4.2 品質確認
 
@@ -237,19 +237,21 @@ UIを先に検討したいという最新の要望を反映し、Phase 0で案A�
 ## 8. Phase 5 — OSS公開・配布
 
 - [ ] goJPEGmini名称と既存製品との混同・商標上の懸念を確認。
-- [ ] 独自のロゴ・アイコン・配布素材を制作。
+- [x] 独自のロゴ・アイコン・配布素材を制作（案 4 を採用し、`assets/icon.icns`・`assets/icon.ico`・`assets/icon.png`・`assets/icon.iconset/` を生成済み）。
 - [x] MITライセンスのLICENSEを作成。
-- [ ] ネイティブツール・依存ライブラリのライセンス、ソース提供等の条件を確認しTHIRD_PARTY_NOTICESを作成。
-- [ ] GitHub ActionsでGo / TypeScriptテストとOS/arch別ビルドを自動化。
-- [ ] 依存ソースのバージョン・コミット・チェックサムを固定。
-- [ ] Windows配布形式、macOS .app / DMG等を決定し、ネイティブツールを同梱。
-- [ ] Windowsコード署名、macOS署名・notarizationの要否と証明書を確認。未署名配布の場合は制限を明記。
-- [ ] クリーン環境で追加ツール不要・オフライン処理を検証。
-- [ ] READMEに導入・操作・設定・ビルド・画質指標・既知の制約・スクリーンショットを記載。
-- [ ] CONTRIBUTING、Issueテンプレート、CHANGELOG、リリース手順を整備。
-- [ ] 初期リリースのタグと成果物チェックサムを生成し、公開。
+- [x] ネイティブツール・依存ライブラリのライセンス、ソース提供等の条件を確認し `THIRD_PARTY_NOTICES` を作成。
+- [x] **GitHub Actions は不使用**。macOS 上で `darwin-arm64` および `windows-amd64`（Go クロスビルド）を一括ビルドし、ZIP 圧縮と SHA-256 チェックサム生成を行う `scripts/release.sh` を整備。
+- [x] 依存ソースのバージョン・コミットを固定（`jpegli` `c7d342c25d3587ac0110c915989ad94f414b6c8d`、`libjxl` `v0.11.1`、`lcms2` `2.17`、`Wails` `v3.2.0`）。
+- [x] 対象は **`darwin-arm64` と `windows-amd64` の 2 系統のみ**（`darwin-amd64` macOS Intel 版は対象外）。
+- [x] **Windows 配布形式**：インストーラー不使用。`goJPEGmini.exe`、`bin/windows-amd64/`（静的リンク `cjpegli.exe` / `djpegli.exe` / `ssimulacra2.exe` / `jpegmini-helper.exe`・追加 DLL 不要）、`icon.ico`、`LICENSE`、`THIRD_PARTY_NOTICES`、`README.md`、`scripts/install.ps1` を同梱した `windows/goJPEGmini-1.0-dev.4-windows-x64.zip`（16 MB）を生成済み。
+- [x] **macOS 配布形式**：`goJPEGmini.app`（`icon.icns`・`bin/darwin-arm64/` 同梱・アドホック署名 `codesign -s -`）、`LICENSE`、`THIRD_PARTY_NOTICES`、`README.md` を ZIP 化して `macos/goJPEGmini-1.0-dev.4-macos-arm64.zip`（7.7 MB）を生成済み。
+- [x] 未署名配布の制約と解除手順（Windows SmartScreen、macOS Gatekeeper `xattr -dr com.apple.quarantine`）を `README.md` に明記。
+- [ ] クリーン環境（追加ツール不要・オフライン）で動作確認。
+- [x] `README.md` にダウンロード（`macos/`・`windows/`）、導入手順（Windows `install.ps1` / macOS）、操作、設定、既知の制約、スクリーンショットを記載。
+- [x] `CHANGELOG.md` を整備（`CONTRIBUTING`・Issue テンプレートは任意）。
+- [x] 初期成果物とチェックサム（`SHA256SUMS.txt`）を生成済み。
 
-**完了条件:** 対象OS別の配布物、再現可能なビルド手順、ライセンス表記、テスト結果、既知の制約が公開されている。
+**完了条件:** `macos/` / `windows/` の ZIP 配布物・チェックサムが掲載され、Windows は `install.ps1` による導入とスタートメニュー登録が動作し、ライセンス表記・導入手順・既知の制約が公開されている。
 
 ## 9. 主な技術リスクと対策
 

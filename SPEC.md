@@ -1,8 +1,8 @@
 # goJPEGmini — Software Specification
 
-- Version: 0.5
+- Version: 0.6
 - Date: 2026-12-30
-- Status: 基本仕様確定・Phase 0/1主要検証済み（Phase 2実装前）
+- Status: Phase 0〜4実装完了・Phase 5配布方針確定
 
 ## 1. 目的
 
@@ -101,10 +101,10 @@ Vanilla TypeScript + HTML + CSS + SVGを採用し、React/Vueは不要とする�
 | ネイティブ連携 | os/exec + context、バージョン固定の同梱バイナリ |
 | 設定・統計 | JSON |
 | 並列処理 | Goroutine / bounded worker pool |
-| CI/CD | GitHub Actions |
+| CI/CD・配布 | GitHub Actions 不使用。macOS 上でビルド・クロスビルド（`mingw-w64` + Go）し、ZIP をリポジトリ直下の `macos/`・`windows/` へ配置 |
 | OSSライセンス | MIT |
 
-初期対象アーキテクチャはWindows x64、macOS IntelおよびApple Silicon。Windows ARM64は初期対象外の暫定判断。Windows x64の実機検証はParallels環境で実施可能。ネイティブツールを同梱しユーザーによる追加インストールを不要とする。Wails自体のOSランタイム要件は別途明示する。
+初期対象アーキテクチャは **Windows x64（`windows-amd64`）** および **macOS Apple Silicon（`darwin-arm64`）**。macOS Intel（`darwin-amd64`）および Windows ARM64 は対象外とする。Windows 配布はインストーラーではなく、exe 本体・ネイティブバイナリ・ライセンス文書・ユーザープロファイル配下のアプリフォルダへのインストールおよびスタートメニュー登録を行う PowerShell スクリプト（`install.ps1`）を同梱した ZIP とする。ネイティブツールを同梱しユーザーによる追加インストールを不要とする。Wails 自体の OS ランタイム要件は別途明示する。
 
 ```mermaid
 flowchart TD
@@ -242,7 +242,7 @@ Output: Optimized/Photos/Tokyo/IMG_001.jpg
 ## 9. 並列処理・リソース管理
 
 - ファイル単位でWorker Poolを構成し、同一画像の探索は原則逐次実行。
-- worker=0は自動設定、暫定上限4。CPUコア、メモリ、画像画素数、ネイティブエンジン内部スレッド数を考慮する。
+- worker=0は自動設定とし、OSの高性能コア数（Pコア数: macOS `hw.perflevel0.physicalcpu`、Windows `GetLogicalProcessorInformationEx` の `EfficiencyClass`）をCGOなしで自動検出し、検出数を全数使用する。
 - 最大入力画素数は暫定100,000,000。デコード前に寸法・整数オーバーフロー・推定メモリを確認。
 - 外部プロセス、メモリ、一時ディスク容量に上限を設ける。
 - `context.Context`で待機・処理をキャンセルできる。完了済みの出力は残す。

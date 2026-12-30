@@ -1,0 +1,52 @@
+# Third-Party Notices
+
+goJPEGmini itself is licensed under the MIT License (see `LICENSE`).
+The following third-party software and libraries are used or bundled with goJPEGmini.
+
+## Bundled / Native Dependencies
+
+### 1. Google Jpegli (`cjpegli`, `djpegli`)
+- Repository: https://github.com/google/jpegli
+- Pinned commit: `c7d342c25d3587ac0110c915989ad94f414b6c8d`
+- License: BSD-3-Clause
+
+### 2. libjxl (`libjxl`, `ssimulacra2`, `butteraugli_main`, `jpegmini-helper` linkage)
+- Repository: https://github.com/libjxl/libjxl
+- Pinned version: `v0.11.1`
+- License: BSD-3-Clause
+
+### 3. Brotli (`libbrotlicommon`, `libbrotlidec`, `libbrotlienc`)
+- Repository: https://github.com/google/brotli
+- Bundled version (macOS): `1.0.9`
+- License: MIT
+
+### 4. Highway (SIMD library, statically linked by libjxl/jpegli)
+- Repository: https://github.com/google/highway
+- License: Apache-2.0 / BSD-3-Clause (dual-licensed; distributed under Apache-2.0 or BSD-3-Clause)
+
+### 5. Little CMS 2 (`libjxl_cms`, `libjpegli_cms`)
+- Repository: https://github.com/mm2/Little-CMS
+- Version: `2.17`
+- License: MIT
+
+### 6. libjpeg-turbo / IJG JPEG (used via libjxl extras)
+- Repository: https://github.com/libjpeg-turbo/libjpeg-turbo
+- License: IJG License / Modified (3-clause) BSD License / zlib License
+
+## Go Dependencies (see `go.mod` / `go.sum`)
+
+### 7. Wails v3 (`github.com/wailsapp/wails/v3`)
+- Version: `v3.2.0`
+- License: MIT
+
+### 8. Additional Go Modules
+- `github.com/coder/websocket` `v1.8.14` — ISC License
+- `github.com/ebitengine/purego` `v0.11.3` — Apache-2.0 License
+- `github.com/go-ole/go-ole` `v1.3.0` — MIT License
+- `github.com/godbus/dbus/v5` `v5.2.2` — BSD-2-Clause License
+- `golang.org/x/sys` `v0.48.0` — BSD-3-Clause License
+- `golang.org/x/term` `v0.46.0` — BSD-3-Clause License
+
+## Frontend Dependencies (see `frontend/package.json`)
+- `@wailsio/runtime` — MIT License
+- `vite` / `typescript` (build-time only) — MIT / Apache-2.0

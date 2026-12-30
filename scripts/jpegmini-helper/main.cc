@@ -22,6 +22,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "lib/extras/codec.h"
 #include "lib/extras/dec/decode.h"
@@ -380,6 +384,10 @@ bool ReadToken(std::istringstream& iss, std::string& out) {
 }  // namespace
 
 int main() {
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
   JxlMemoryManager* mm = jpegxl::tools::NoMemoryManager();
   std::string line;
   while (std::getline(std::cin, line)) {
