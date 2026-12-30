@@ -16,6 +16,16 @@ const (
 	MetadataStrip     MetadataMode = "strip"
 )
 
+// IsValid reports whether m is one of the supported metadata modes.
+func (m MetadataMode) IsValid() bool {
+	switch m {
+	case MetadataKeep, MetadataRemoveGPS, MetadataStrip:
+		return true
+	default:
+		return false
+	}
+}
+
 // Default optimization parameters matching SPEC.md.
 const (
 	DefaultMaxLongEdge      = 1600

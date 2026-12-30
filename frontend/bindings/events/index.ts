@@ -24,6 +24,11 @@ export const FilesDropped = "files:dropped";
 export const JobProgress = "job:progress";
 
 /**
+ * Name of the custom event "job:thumbnail".
+ */
+export const JobThumbnail = "job:thumbnail";
+
+/**
  * Name of the custom event "settings:updated".
  */
 export const SettingsUpdated = "settings:updated";

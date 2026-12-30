@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app" class="app-shell" data-state="idle">
+    <div id="app" class="app-shell" data-state="idle" data-file-drop-target>
       <!-- Top frameless header + total saved band -->
       <header class="top-band">
         <div class="titlebar" id="titlebar">
@@ -35,20 +35,25 @@
       </header>
 
       <!-- Center decorative stacked photo frame drop zone -->
-      <main class="stage" id="drop-zone">
-        <div class="photo-stack">
+      <main class="stage" id="drop-zone" data-file-drop-target>
+        <div class="status-banner" id="status-banner" hidden aria-live="polite">
+          <span id="status-banner-text"></span>
+          <button type="button" id="btn-open-output" class="link-btn" hidden>Open Output Folder</button>
+        </div>
+
+        <div class="photo-stack" id="photo-stack">
           <div class="photo-card photo-card-back-left" aria-hidden="true"></div>
           <div class="photo-card photo-card-back-right" aria-hidden="true"></div>
-          <div class="photo-card photo-card-front">
+          <div class="photo-card photo-card-front" id="empty-frame-card">
             <div class="photo-card-inner">
               <div class="drop-title" id="drop-title">DROP JPEG FILES / FOLDERS HERE</div>
               <div class="drop-subtitle" id="drop-subtitle">Optimize your photos automatically</div>
               <div class="status-line" id="status-line" aria-live="polite">
                 <span id="status-text"></span>
-                <button type="button" id="btn-open-output" class="link-btn" hidden>Open Output Folder</button>
               </div>
             </div>
           </div>
+          <div class="photo-thumbs-layer" id="photo-thumbs-layer" aria-hidden="true"></div>
         </div>
       </main>
 
@@ -235,12 +240,8 @@
             </div>
 
             <div class="modal-section modal-dev-section">
-              <div class="modal-label">Phase 0 Prototype Simulation</div>
-              <div class="sim-buttons">
-                <button type="button" id="btn-sim-normal" class="btn-secondary">Normal (24)</button>
-                <button type="button" id="btn-sim-negative" class="btn-secondary">Size Increase</button>
-                <button type="button" id="btn-sim-error" class="btn-secondary">With Errors</button>
-              </div>
+              <div class="modal-label">Engine Status</div>
+              <div class="modal-hint" id="engine-status-text">Checking native tools...</div>
             </div>
           </div>
         </div>

@@ -9,8 +9,10 @@ export {
 export {
     AddFilesResult,
     BatchCompletedEvent,
+    EngineStatus,
     MetadataMode,
     ProgressEvent,
     Settings,
-    Statistics
+    Statistics,
+    ThumbnailEvent
 } from "./models.js";

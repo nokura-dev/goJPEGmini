@@ -476,19 +476,58 @@ func ResizeWithFilter16(src image.Image, dstW, dstH int, filter ResizeFilter) (*
 	row := make([]float64, srcW*3)
 
 	for y := 0; y < srcH; y++ {
-		for x := 0; x < srcW; x++ {
-			c := color.NRGBA64Model.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA64)
-			r := float64(c.R) / 65535.0
-			g := float64(c.G) / 65535.0
-			bl := float64(c.B) / 65535.0
-			if linear {
-				r = sRGBToLinear(r)
-				g = sRGBToLinear(g)
-				bl = sRGBToLinear(bl)
+		switch typed := src.(type) {
+		case *image.NRGBA:
+			rowPix := typed.Pix[(b.Min.Y+y-typed.Rect.Min.Y)*typed.Stride:]
+			baseX := (b.Min.X - typed.Rect.Min.X) * 4
+			for x := 0; x < srcW; x++ {
+				off := baseX + x*4
+				r := float64(rowPix[off]) / 255.0
+				g := float64(rowPix[off+1]) / 255.0
+				bl := float64(rowPix[off+2]) / 255.0
+				if linear {
+					r = sRGBToLinear(r)
+					g = sRGBToLinear(g)
+					bl = sRGBToLinear(bl)
+				}
+				row[x*3+0] = r
+				row[x*3+1] = g
+				row[x*3+2] = bl
 			}
-			row[x*3+0] = r
-			row[x*3+1] = g
-			row[x*3+2] = bl
+		case *image.YCbCr:
+			sy := b.Min.Y + y
+			for x := 0; x < srcW; x++ {
+				sx := b.Min.X + x
+				yi := typed.YOffset(sx, sy)
+				ci := typed.COffset(sx, sy)
+				rr, gg, bb := color.YCbCrToRGB(typed.Y[yi], typed.Cb[ci], typed.Cr[ci])
+				r := float64(rr) / 255.0
+				g := float64(gg) / 255.0
+				bl := float64(bb) / 255.0
+				if linear {
+					r = sRGBToLinear(r)
+					g = sRGBToLinear(g)
+					bl = sRGBToLinear(bl)
+				}
+				row[x*3+0] = r
+				row[x*3+1] = g
+				row[x*3+2] = bl
+			}
+		default:
+			for x := 0; x < srcW; x++ {
+				c := color.NRGBA64Model.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA64)
+				r := float64(c.R) / 65535.0
+				g := float64(c.G) / 65535.0
+				bl := float64(c.B) / 65535.0
+				if linear {
+					r = sRGBToLinear(r)
+					g = sRGBToLinear(g)
+					bl = sRGBToLinear(bl)
+				}
+				row[x*3+0] = r
+				row[x*3+1] = g
+				row[x*3+2] = bl
+			}
 		}
 		base := y * dstW * 3
 		for x := 0; x < dstW; x++ {
@@ -644,4 +683,39 @@ func WriteLosslessPNG(path string, img image.Image) error {
 		return err
 	}
 	return f.Close()
+}
+
+// PackNRGBA64ToRGB16BE packs an *image.NRGBA64 into tightly packed big-endian 16-bit RGB bytes.
+func PackNRGBA64ToRGB16BE(img *image.NRGBA64) []byte {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	rgb := make([]byte, w*h*6)
+	pos := 0
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*8]
+		for x := 0; x < w; x++ {
+			off := x * 8
+			// NRGBA64 Pix is already big-endian R(2) G(2) B(2) A(2).
+			rgb[pos] = row[off]
+			rgb[pos+1] = row[off+1]
+			rgb[pos+2] = row[off+2]
+			rgb[pos+3] = row[off+3]
+			rgb[pos+4] = row[off+4]
+			rgb[pos+5] = row[off+5]
+			pos += 6
+		}
+	}
+	return rgb
+}
+
+// WriteLosslessPPM16 writes img as an uncompressed big-endian 16-bit binary PPM (P6, maxval 65535).
+// Both cjpegli and ssimulacra2 read P6 16-bit PPM natively without zlib overhead.
+func WriteLosslessPPM16(path string, img *image.NRGBA64) error {
+	b := img.Bounds()
+	hdr := fmt.Sprintf("P6\n%d %d\n65535\n", b.Dx(), b.Dy())
+	rgb := PackNRGBA64ToRGB16BE(img)
+	buf := make([]byte, len(hdr)+len(rgb))
+	copy(buf, hdr)
+	copy(buf[len(hdr):], rgb)
+	return os.WriteFile(path, buf, 0o644)
 }

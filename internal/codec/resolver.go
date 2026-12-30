@@ -14,6 +14,7 @@ const (
 	ToolDjpegli     = "djpegli"
 	ToolSSIMULACRA2 = "ssimulacra2"
 	ToolButteraugli = "butteraugli_main"
+	ToolHelper      = "jpegmini-helper"
 )
 
 // Resolver locates trusted native tool binaries for the current OS/architecture.

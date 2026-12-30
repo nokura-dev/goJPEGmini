@@ -229,20 +229,116 @@ body {
 /* Center drop zone with stacked photo frames */
 .stage {
   position: relative;
+  z-index: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px 48px 0;
+  padding: 12px 48px 0;
   overflow: hidden;
-  --wails-draggable: drag;
+  --wails-draggable: no-drag;
+}
+
+.status-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(20, 36, 62, 0.12);
+  box-shadow: 0 4px 12px rgba(20, 36, 62, 0.1);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.status-banner .link-btn {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11.5px;
+}
+
+.app-shell[data-state="completed"] .status-banner {
+  color: #0b96aa;
+}
+
+.app-shell[data-state="error"] .status-banner {
+  color: var(--danger);
 }
 
 .photo-stack {
   position: relative;
   width: min(620px, 86vw);
   height: 310px;
-  margin-top: 10px;
+  margin-top: 16px;
   transition: transform 0.2s ease;
+}
+
+.photo-thumbs-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.photo-thumb-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  --tilt: 0deg;
+  --dx: 0px;
+  --dy: 0px;
+  transform: translate(var(--dx), var(--dy)) rotate(var(--tilt));
+  animation: thumb-slide-in 0.84s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.photo-thumb-frame {
+  max-width: 96%;
+  max-height: 98%;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid rgba(20, 36, 62, 0.1);
+  border-radius: 2px;
+  box-shadow: 0 12px 26px rgba(18, 30, 52, 0.2), 0 2px 6px rgba(18, 30, 52, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-thumb-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 292px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+@keyframes thumb-slide-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--dx), 140%) rotate(calc(var(--tilt) * 1.4)) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--tilt)) scale(1);
+  }
+}
+
+.photo-stack.has-thumbs .photo-card-front {
+  opacity: 0.35;
 }
 
 .photo-card {
@@ -282,12 +378,16 @@ body {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.app-shell[data-state="drag-over"] .photo-card-inner {
+.app-shell[data-state="drag-over"] .photo-card-inner,
+.app-shell.file-drop-target-active .photo-card-inner,
+#drop-zone.file-drop-target-active .photo-card-inner {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 2px rgba(20, 198, 216, 0.2), 0 0 24px rgba(20, 198, 216, 0.2);
 }
 
-.app-shell[data-state="drag-over"] .photo-stack {
+.app-shell[data-state="drag-over"] .photo-stack,
+.app-shell.file-drop-target-active .photo-stack,
+#drop-zone.file-drop-target-active .photo-stack {
   transform: scale(1.015);
 }
 
@@ -349,7 +449,7 @@ body {
   padding: 18px 24px 16px;
   background: linear-gradient(180deg, #f1f5fa 0%, #e7edf5 100%);
   border-top: 1px solid var(--border-subtle);
-  z-index: 2;
+  z-index: 10;
 }
 
 .controls-left {

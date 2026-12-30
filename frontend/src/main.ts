@@ -6,6 +6,7 @@ import {
   type ProgressEvent,
   type Settings,
   type Statistics,
+  type ThumbnailEvent,
 } from "../bindings/github.com/nokura-dev/goJPEGmini/internal/app/models";
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 91; // ~571.77
@@ -15,7 +16,11 @@ const totalSavedValueEl = document.getElementById("total-saved-value") as HTMLDi
 const dropTitleEl = document.getElementById("drop-title") as HTMLDivElement;
 const dropSubtitleEl = document.getElementById("drop-subtitle") as HTMLDivElement;
 const statusTextEl = document.getElementById("status-text") as HTMLSpanElement;
+const statusBannerEl = document.getElementById("status-banner") as HTMLDivElement;
+const statusBannerTextEl = document.getElementById("status-banner-text") as HTMLSpanElement;
 const openOutputBtn = document.getElementById("btn-open-output") as HTMLButtonElement;
+const photoStackEl = document.getElementById("photo-stack") as HTMLDivElement;
+const photoThumbsLayerEl = document.getElementById("photo-thumbs-layer") as HTMLDivElement;
 
 const maxEdgeInput = document.getElementById("input-max-edge") as HTMLInputElement;
 const qualitySelect = document.getElementById("select-quality") as HTMLSelectElement;
@@ -39,9 +44,7 @@ const metadataSelect = document.getElementById("select-metadata") as HTMLSelectE
 const modalStatsSummaryEl = document.getElementById("modal-stats-summary") as HTMLSpanElement;
 const resetStatsBtn = document.getElementById("btn-reset-stats") as HTMLButtonElement;
 
-const simNormalBtn = document.getElementById("btn-sim-normal") as HTMLButtonElement;
-const simNegativeBtn = document.getElementById("btn-sim-negative") as HTMLButtonElement;
-const simErrorBtn = document.getElementById("btn-sim-error") as HTMLButtonElement;
+const engineStatusEl = document.getElementById("engine-status-text") as HTMLDivElement;
 
 const macControls = document.getElementById("mac-controls") as HTMLDivElement;
 const macCloseBtn = document.getElementById("btn-mac-close") as HTMLButtonElement;
@@ -61,6 +64,96 @@ let currentSettings: Settings = {
 };
 let isProcessing = false;
 let pendingPaths: string[] = [];
+let thumbCounter = 0;
+const MAX_VISIBLE_THUMBS = 8;
+const THUMB_INTERVAL_MS = 380;
+const THUMB_INTERVAL_FAST_MS = 220;
+const THUMB_FAST_THRESHOLD = 10;
+let thumbQueue: Array<{ dataUrl: string; fileName: string }> = [];
+let thumbTimer: number | null = null;
+let lastThumbShownAt = 0;
+
+function clearThumbStack(): void {
+  if (thumbTimer !== null) {
+    window.clearTimeout(thumbTimer);
+    thumbTimer = null;
+  }
+  thumbQueue = [];
+  lastThumbShownAt = 0;
+  photoThumbsLayerEl.innerHTML = "";
+  photoStackEl.classList.remove("has-thumbs");
+  thumbCounter = 0;
+}
+
+function getThumbInterval(): number {
+  return thumbQueue.length > THUMB_FAST_THRESHOLD
+    ? THUMB_INTERVAL_FAST_MS
+    : THUMB_INTERVAL_MS;
+}
+
+function drainNextThumb(): void {
+  thumbTimer = null;
+  const next = thumbQueue.shift();
+  if (!next) return;
+  lastThumbShownAt = performance.now();
+  pushThumbCard(next.dataUrl, next.fileName);
+  if (thumbQueue.length > 0) {
+    thumbTimer = window.setTimeout(drainNextThumb, getThumbInterval());
+  }
+}
+
+function enqueueThumbCard(dataUrl: string, fileName: string): void {
+  thumbQueue.push({ dataUrl, fileName });
+  if (thumbTimer !== null) return;
+
+  const now = performance.now();
+  const elapsed = now - lastThumbShownAt;
+  const interval = getThumbInterval();
+
+  if (lastThumbShownAt === 0 || elapsed >= interval) {
+    drainNextThumb();
+  } else {
+    thumbTimer = window.setTimeout(drainNextThumb, interval - elapsed);
+  }
+}
+
+function pushThumbCard(dataUrl: string, fileName: string): void {
+  thumbCounter++;
+  // Alternate sign so consecutive stacked photos visibly fan out like Finder/JPEGmini.
+  const sign = thumbCounter % 2 === 0 ? 1 : -1;
+  const angle = sign * (1.2 + Math.random() * 3.8);
+  const dx = (Math.random() - 0.5) * 20;
+  const dy = (Math.random() - 0.5) * 12;
+
+  const card = document.createElement("div");
+  card.className = "photo-thumb-card";
+  card.style.setProperty("--tilt", `${angle.toFixed(2)}deg`);
+  card.style.setProperty("--dx", `${dx.toFixed(1)}px`);
+  card.style.setProperty("--dy", `${dy.toFixed(1)}px`);
+
+  const frame = document.createElement("div");
+  frame.className = "photo-thumb-frame";
+
+  const img = document.createElement("img");
+  img.src = dataUrl;
+  img.alt = fileName;
+  img.draggable = false;
+
+  frame.appendChild(img);
+  card.appendChild(frame);
+  photoThumbsLayerEl.appendChild(card);
+  photoStackEl.classList.add("has-thumbs");
+
+  while (photoThumbsLayerEl.children.length > MAX_VISIBLE_THUMBS) {
+    photoThumbsLayerEl.removeChild(photoThumbsLayerEl.firstElementChild as Element);
+  }
+}
+
+function showStatusBanner(text: string, showOpenOutput = false): void {
+  statusBannerTextEl.textContent = text;
+  openOutputBtn.hidden = !showOpenOutput;
+  statusBannerEl.hidden = text === "" && !showOpenOutput;
+}
 
 // Show macOS traffic lights on the top-left, or Windows controls on the top-right.
 const isMac = navigator.userAgent.toLowerCase().includes("mac");
@@ -170,17 +263,28 @@ async function handleInputPaths(paths: string[]): Promise<void> {
     return;
   }
 
-  if (result.status === "empty") {
+  if (result.status === "empty" || result.status === "error") {
     statusTextEl.textContent = result.message || "No JPEG files found.";
     openOutputBtn.hidden = true;
+    if (result.status === "error") {
+      setAppState("error");
+    }
     return;
   }
 
+  if (result.status === "started") {
+    clearThumbStack();
+    setProgressRing(0);
+    renderBatchMetrics(0, result.count, 0, 0);
+  }
   setAppState("processing");
   dropTitleEl.textContent = "OPTIMIZING PHOTOS...";
   dropSubtitleEl.textContent = `Processing ${result.count} file(s)`;
-  statusTextEl.textContent = "Starting...";
-  openOutputBtn.hidden = true;
+  statusTextEl.textContent = result.status === "queued" ? "Added to queue..." : "Starting...";
+  showStatusBanner(
+    result.status === "queued" ? `Queued (${result.count} photos)` : "Optimizing photos...",
+    false
+  );
 }
 
 // Control listeners
@@ -274,22 +378,7 @@ resetStatsBtn.addEventListener("click", async () => {
   renderStats(stats);
 });
 
-// Phase 0 simulation triggers
-async function runSimulation(mode: "normal" | "negative" | "error"): Promise<void> {
-  settingsModal.hidden = true;
-  setAppState("processing");
-  dropTitleEl.textContent = "OPTIMIZING PHOTOS...";
-  dropSubtitleEl.textContent = `Simulation: ${mode}`;
-  statusTextEl.textContent = "Starting...";
-  openOutputBtn.hidden = true;
-  await Service.SimulateBatch(mode);
-}
-
-simNormalBtn.addEventListener("click", () => void runSimulation("normal"));
-simNegativeBtn.addEventListener("click", () => void runSimulation("negative"));
-simErrorBtn.addEventListener("click", () => void runSimulation("error"));
-
-// Custom window buttons (macOS top-left / Windows top-right)
+// Window buttons (macOS top-left / Windows top-right)
 macCloseBtn.addEventListener("click", () => void Service.WindowClose());
 macMinBtn.addEventListener("click", () => void Service.WindowMinimize());
 macMaxBtn.addEventListener("click", () => void Service.WindowToggleMaximise());
@@ -331,6 +420,13 @@ Events.On("files:dropped", (ev) => {
   void handleInputPaths(paths);
 });
 
+Events.On("job:thumbnail", (ev) => {
+  const t = ev.data as ThumbnailEvent;
+  if (t && t.dataUrl) {
+    enqueueThumbCard(t.dataUrl, t.fileName || "");
+  }
+});
+
 Events.On("job:progress", (ev) => {
   const p = ev.data as ProgressEvent;
   if (appShell.dataset.state !== "processing") {
@@ -338,9 +434,14 @@ Events.On("job:progress", (ev) => {
   }
   setProgressRing(p.fraction);
   renderBatchMetrics(p.processed, p.total, p.reductionRate, p.savedBytes);
-  statusTextEl.textContent = p.errors > 0
+  const label = p.errors > 0
     ? `${p.currentFile} (${p.errors} error(s))`
     : p.currentFile;
+  statusTextEl.textContent = label;
+  showStatusBanner(
+    p.errors > 0 ? `Optimizing • ${p.errors} error(s)` : "Optimizing photos...",
+    false
+  );
 });
 
 Events.On("batch:completed", (ev) => {
@@ -354,7 +455,7 @@ Events.On("batch:completed", (ev) => {
     dropTitleEl.textContent = "DROP JPEG FILES / FOLDERS HERE";
     dropSubtitleEl.textContent = "Optimize your photos automatically";
     statusTextEl.textContent = c.message || "Canceled.";
-    openOutputBtn.hidden = currentSettings.outputDirectory === "";
+    showStatusBanner(c.message || "Canceled", currentSettings.outputDirectory !== "");
     return;
   }
 
@@ -363,16 +464,17 @@ Events.On("batch:completed", (ev) => {
     dropTitleEl.textContent = "COMPLETED WITH ERRORS";
     dropSubtitleEl.textContent = `${succeeded} succeeded, ${c.errors} failed`;
     statusTextEl.textContent = c.message || `${c.errors} file(s) failed.`;
+    showStatusBanner(`Completed (${c.errors} error(s))`, currentSettings.outputDirectory !== "");
   } else {
     setAppState("completed");
     dropTitleEl.textContent = "OPTIMIZATION COMPLETE";
     dropSubtitleEl.textContent = `${c.processed} photo(s) processed`;
     statusTextEl.textContent = c.savedBytes < 0 ? "Output is larger than original." : "";
+    showStatusBanner("Session completed", currentSettings.outputDirectory !== "");
   }
 
   setProgressRing(1);
   renderBatchMetrics(c.processed, c.total, c.reductionRate, c.savedBytes);
-  openOutputBtn.hidden = currentSettings.outputDirectory === "";
 });
 
 Events.On("settings:updated", (ev) => {
@@ -396,12 +498,14 @@ async function init(): Promise<void> {
   clearInitialFocus();
   requestAnimationFrame(clearInitialFocus);
   try {
-    const [settings, stats] = await Promise.all([
+    const [settings, stats, engine] = await Promise.all([
       Service.GetSettings(),
       Service.GetStatistics(),
+      Service.GetEngineStatus(),
     ]);
     renderSettings(settings);
     renderStats(stats);
+    engineStatusEl.textContent = engine.ready ? engine.message : `Unavailable: ${engine.message}`;
   } catch (err) {
     console.error("Initial load failed:", err);
   }

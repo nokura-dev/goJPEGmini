@@ -80,3 +80,45 @@ func AtomicCopyFile(srcPath, dstPath string) error {
 	cleanup = false
 	return nil
 }
+
+// AtomicWriteFile writes data to a temporary file in dstPath's directory,
+// sets mode 0644, fsyncs, and atomically replaces dstPath.
+func AtomicWriteFile(dstPath string, data []byte) error {
+	dstDir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+
+	tmp, err := os.CreateTemp(dstDir, ".gojpegmini-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return fmt.Errorf("atomic replace failed: %w", err)
+	}
+	cleanup = false
+	return nil
+}

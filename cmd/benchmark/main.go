@@ -6,15 +6,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
+	"sync"
 	"syscall"
-	"time"
 
-	"github.com/nokura-dev/goJPEGmini/internal/codec"
+	"github.com/nokura-dev/goJPEGmini/internal/jobs"
 	"github.com/nokura-dev/goJPEGmini/internal/optimizer"
 )
 
@@ -24,6 +22,8 @@ func main() {
 	maxEdge := flag.Int("max-edge", optimizer.DefaultMaxLongEdge, "Maximum long edge")
 	targetScore := flag.Float64("target-score", optimizer.DefaultTargetScore, "Target SSIMULACRA2 score")
 	metadataMode := flag.String("metadata", string(optimizer.DefaultMetadataMode), "Metadata mode")
+	workers := flag.Int("workers", 0, "Parallel worker count (0 = auto P-cores)")
+	useButter := flag.Bool("butteraugli", false, "Enable butteraugli_main secondary evaluation")
 	format := flag.String("format", "csv", "Output format: csv or json")
 	flag.Parse()
 
@@ -32,32 +32,18 @@ func main() {
 		os.Exit(2)
 	}
 
-	resolver := codec.NewDefaultResolver(true)
-	cjpegli, err := resolver.Resolve(codec.ToolCjpegli)
+	opt, _, err := optimizer.NewDefaultOptimizer(optimizer.EngineConfig{
+		AllowPATHFallback: true,
+		UseExternalDecode: false,
+		UseButteraugli:    *useButter,
+		UseHelper:         !*useButter,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	ssim, err := resolver.Resolve(codec.ToolSSIMULACRA2)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-	exec := codec.NewExecutor(2 * time.Minute)
-	var decoder codec.Decoder
-	if d, err := resolver.Resolve(codec.ToolDjpegli); err == nil {
-		decoder = &codec.JpegliDecoder{Binary: d, Executor: exec}
-	}
-	var butter codec.QualityEvaluator
-	if b, err := resolver.Resolve(codec.ToolButteraugli); err == nil {
-		butter = &codec.ButteraugliEvaluator{Binary: b, Executor: exec}
-	}
-
-	opt := &optimizer.Optimizer{
-		Decoder:     decoder,
-		Encoder:     &codec.JpegliEncoder{Binary: cjpegli, Executor: exec},
-		Evaluator:   &codec.SSIMULACRA2Evaluator{Binary: ssim, Executor: exec},
-		Butteraugli: butter,
+	if opt.HelperPool != nil {
+		defer opt.HelperPool.Close()
 	}
 
 	opts := optimizer.DefaultOptimizeOptions()
@@ -65,32 +51,33 @@ func main() {
 	opts.TargetScore = *targetScore
 	opts.MetadataMode = optimizer.MetadataMode(*metadataMode)
 
-	var files []string
-	_ = filepath.WalkDir(*inDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		if ext == ".jpg" || ext == ".jpeg" {
-			files = append(files, path)
-		}
-		return nil
-	})
+	scanRes, err := jobs.ScanInputs([]string{*inDir}, *outDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	items := scanRes.Items
+
+	var mu sync.Mutex
 	var results []optimizer.OptimizeResult
-	for _, src := range files {
-		rel, _ := filepath.Rel(*inDir, src)
-		dst := filepath.Join(*outDir, rel)
-		res, err := opt.Optimize(ctx, src, dst, opts, nil)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error (%s): %v\n", src, err)
-			continue
+	q := jobs.NewQueue(*workers, func(c context.Context, j jobs.Job, p optimizer.ProgressFunc) (optimizer.OptimizeResult, error) {
+		return opt.Optimize(c, j.SourcePath, j.OutputPath, j.Options, p)
+	}, func(jr jobs.JobResult) {
+		if jr.Err != nil {
+			fmt.Fprintf(os.Stderr, "error (%s): %v\n", jr.Job.SourcePath, jr.Err)
+			return
 		}
-		results = append(results, res)
-	}
+		mu.Lock()
+		results = append(results, jr.Result)
+		mu.Unlock()
+	})
+	q.Start(ctx)
+	q.Enqueue(items, opts)
+	q.WaitClose()
 
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)

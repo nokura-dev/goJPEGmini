@@ -10,7 +10,7 @@ import { Create as $Create } from "@wailsio/runtime";
  */
 export class AddFilesResult {
     /**
-     * "started" | "awaiting_output" | "empty" | "queued"
+     * "started" | "awaiting_output" | "empty" | "queued" | "error"
      */
     "status": string;
     "count": number;
@@ -38,7 +38,7 @@ export class AddFilesResult {
 }
 
 /**
- * BatchCompletedEvent is emitted when a batch finishes or is canceled.
+ * BatchCompletedEvent is emitted when all active jobs finish or are canceled.
  */
 export class BatchCompletedEvent {
     "batchId": number;
@@ -95,6 +95,34 @@ export class BatchCompletedEvent {
 }
 
 /**
+ * EngineStatus describes whether bundled native tools are available.
+ */
+export class EngineStatus {
+    "ready": boolean;
+    "message": string;
+
+    /** Creates a new EngineStatus instance. */
+    constructor($$source: Partial<EngineStatus> = {}) {
+        if (!("ready" in $$source)) {
+            this["ready"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new EngineStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): EngineStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new EngineStatus($$parsedSource as Partial<EngineStatus>);
+    }
+}
+
+/**
  * MetadataMode defines how image metadata is handled.
  */
 export enum MetadataMode {
@@ -109,7 +137,7 @@ export enum MetadataMode {
 };
 
 /**
- * ProgressEvent is emitted during mock/real batch processing.
+ * ProgressEvent is emitted during real batch processing.
  */
 export class ProgressEvent {
     "batchId": number;
@@ -127,12 +155,12 @@ export class ProgressEvent {
     "fraction": number;
 
     /**
-     * signed ratio, e.g. 0.42 or -0.05
+     * signed ratio (saved / orig)
      */
     "reductionRate": number;
 
     /**
-     * signed bytes (original - output)
+     * signed bytes (orig - out)
      */
     "savedBytes": number;
     "currentFile": string;
@@ -181,7 +209,7 @@ export class ProgressEvent {
 }
 
 /**
- * Settings mirrors the planned config.json structure.
+ * Settings mirrors the persisted configuration exposed to the frontend.
  */
 export class Settings {
     "outputDirectory": string;
@@ -217,11 +245,13 @@ export class Settings {
 }
 
 /**
- * Statistics tracks cumulative results across completed runs.
+ * Statistics exposes cumulative persisted statistics to the frontend.
  */
 export class Statistics {
     "totalSavedBytes": number;
     "totalPhotos": number;
+    "failedCount": number;
+    "canceledCount": number;
 
     /** Creates a new Statistics instance. */
     constructor($$source: Partial<Statistics> = {}) {
@@ -230,6 +260,12 @@ export class Statistics {
         }
         if (!("totalPhotos" in $$source)) {
             this["totalPhotos"] = 0;
+        }
+        if (!("failedCount" in $$source)) {
+            this["failedCount"] = 0;
+        }
+        if (!("canceledCount" in $$source)) {
+            this["canceledCount"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -241,5 +277,37 @@ export class Statistics {
     static createFrom($$source: any = {}): Statistics {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new Statistics($$parsedSource as Partial<Statistics>);
+    }
+}
+
+/**
+ * ThumbnailEvent carries a lightweight completed-photo thumbnail for the animated stack.
+ */
+export class ThumbnailEvent {
+    "batchId": number;
+    "fileName": string;
+    "dataUrl": string;
+
+    /** Creates a new ThumbnailEvent instance. */
+    constructor($$source: Partial<ThumbnailEvent> = {}) {
+        if (!("batchId" in $$source)) {
+            this["batchId"] = 0;
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("dataUrl" in $$source)) {
+            this["dataUrl"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ThumbnailEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ThumbnailEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ThumbnailEvent($$parsedSource as Partial<ThumbnailEvent>);
     }
 }

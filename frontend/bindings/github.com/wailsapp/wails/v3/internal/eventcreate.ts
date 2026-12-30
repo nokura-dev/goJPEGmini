@@ -15,8 +15,9 @@ function configure() {
         "batch:completed": $$createType0,
         "files:dropped": $$createType1,
         "job:progress": $$createType2,
-        "settings:updated": $$createType3,
-        "stats:updated": $$createType4,
+        "job:thumbnail": $$createType3,
+        "settings:updated": $$createType4,
+        "stats:updated": $$createType5,
     }));
 }
 
@@ -24,7 +25,8 @@ function configure() {
 const $$createType0 = app$0.BatchCompletedEvent.createFrom;
 const $$createType1 = $Create.Array($Create.Any);
 const $$createType2 = app$0.ProgressEvent.createFrom;
-const $$createType3 = app$0.Settings.createFrom;
-const $$createType4 = app$0.Statistics.createFrom;
+const $$createType3 = app$0.ThumbnailEvent.createFrom;
+const $$createType4 = app$0.Settings.createFrom;
+const $$createType5 = app$0.Statistics.createFrom;
 
 configure();

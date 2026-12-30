@@ -15,6 +15,7 @@ declare module "@wailsio/runtime" {
             "batch:completed": app$0.BatchCompletedEvent;
             "files:dropped": string[];
             "job:progress": app$0.ProgressEvent;
+            "job:thumbnail": app$0.ThumbnailEvent;
             "settings:updated": app$0.Settings;
             "stats:updated": app$0.Statistics;
         }

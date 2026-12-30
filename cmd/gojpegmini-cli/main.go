@@ -8,9 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"github.com/nokura-dev/goJPEGmini/internal/codec"
 	"github.com/nokura-dev/goJPEGmini/internal/imageproc"
 	"github.com/nokura-dev/goJPEGmini/internal/optimizer"
 )
@@ -48,47 +46,31 @@ func main() {
 	}
 
 	mode := optimizer.MetadataMode(*metadataMode)
-	switch mode {
-	case optimizer.MetadataKeep, optimizer.MetadataRemoveGPS, optimizer.MetadataStrip:
-	default:
+	if !mode.IsValid() {
 		fmt.Fprintf(os.Stderr, "error: invalid --metadata value %q (must be keep, remove_gps, or strip)\n", *metadataMode)
 		os.Exit(2)
 	}
 
-	resolver := codec.NewDefaultResolver(true)
-	cjpegli, err := resolver.Resolve(codec.ToolCjpegli)
+	opt, info, err := optimizer.NewDefaultOptimizer(optimizer.EngineConfig{
+		AllowPATHFallback: true,
+		UseExternalDecode: true,
+		UseButteraugli:    *useButteraugli,
+		UseHelper:         !*useButteraugli,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	ssim, err := resolver.Resolve(codec.ToolSSIMULACRA2)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
+	if opt.HelperPool != nil {
+		defer opt.HelperPool.Close()
 	}
-
-	exec := codec.NewExecutor(2 * time.Minute)
-	var decoder codec.Decoder
-	if djpegli, err := resolver.Resolve(codec.ToolDjpegli); err == nil {
-		decoder = &codec.JpegliDecoder{Binary: djpegli, Executor: exec}
-	} else if *verbose {
-		fmt.Fprintf(os.Stderr, "note: djpegli not found, falling back to Go stdlib JPEG decoder\n")
-	}
-
-	var butteraugli codec.QualityEvaluator
-	if *useButteraugli {
-		if bBin, err := resolver.Resolve(codec.ToolButteraugli); err == nil {
-			butteraugli = &codec.ButteraugliEvaluator{Binary: bBin, Executor: exec}
-		} else if *verbose {
+	if *verbose {
+		if !info.HasDecoder {
+			fmt.Fprintf(os.Stderr, "note: djpegli not found, falling back to Go stdlib JPEG decoder\n")
+		}
+		if *useButteraugli && !info.HasButteraugli {
 			fmt.Fprintf(os.Stderr, "note: butteraugli_main not found, skipping secondary evaluation\n")
 		}
-	}
-
-	opt := &optimizer.Optimizer{
-		Decoder:     decoder,
-		Encoder:     &codec.JpegliEncoder{Binary: cjpegli, Executor: exec},
-		Evaluator:   &codec.SSIMULACRA2Evaluator{Binary: ssim, Executor: exec},
-		Butteraugli: butteraugli,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -134,22 +116,11 @@ func main() {
 		return
 	}
 
+	qualityParam := fmt.Sprintf("q=%d", res.JPEGQuality)
 	if res.Distance > 0 {
-		fmt.Printf("Saved %s (%dx%d -> %dx%d, %d -> %d bytes, %.1f%%, score=%.2f, butteraugli=%.3f, targetMet=%v, %s d=%.3f, attempts=%d)\n",
-			res.OutputPath,
-			res.OriginalWidth, res.OriginalHeight,
-			res.OutputWidth, res.OutputHeight,
-			res.OriginalBytes, res.OutputBytes,
-			res.ReductionRate*100,
-			res.QualityScore,
-			res.ButteraugliDistance,
-			res.TargetMet,
-			res.Subsampling, res.Distance,
-			res.Attempts,
-		)
-		return
+		qualityParam = fmt.Sprintf("d=%.3f", res.Distance)
 	}
-	fmt.Printf("Saved %s (%dx%d -> %dx%d, %d -> %d bytes, %.1f%%, score=%.2f, butteraugli=%.3f, targetMet=%v, %s q=%d, attempts=%d)\n",
+	fmt.Printf("Saved %s (%dx%d -> %dx%d, %d -> %d bytes, %.1f%%, score=%.2f, butteraugli=%.3f, targetMet=%v, %s %s, attempts=%d)\n",
 		res.OutputPath,
 		res.OriginalWidth, res.OriginalHeight,
 		res.OutputWidth, res.OutputHeight,
@@ -158,7 +129,7 @@ func main() {
 		res.QualityScore,
 		res.ButteraugliDistance,
 		res.TargetMet,
-		res.Subsampling, res.JPEGQuality,
+		res.Subsampling, qualityParam,
 		res.Attempts,
 	)
 }

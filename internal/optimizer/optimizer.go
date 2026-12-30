@@ -16,6 +16,26 @@ import (
 	"github.com/nokura-dev/goJPEGmini/internal/storage"
 )
 
+// decodedCallbackKey is the context key for receiving the decoded, orientation-corrected image.
+type decodedCallbackKey struct{}
+
+// DecodedImageFunc receives the decoded, EXIF-orientation-corrected source image
+// before resizing and compression start. Implementations must not mutate img.
+type DecodedImageFunc func(img image.Image)
+
+// WithDecodedCallback attaches a callback invoked right after JPEG decode & orientation fix.
+func WithDecodedCallback(ctx context.Context, fn DecodedImageFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, decodedCallbackKey{}, fn)
+}
+
+func decodedCallbackFromContext(ctx context.Context) DecodedImageFunc {
+	fn, _ := ctx.Value(decodedCallbackKey{}).(DecodedImageFunc)
+	return fn
+}
+
 // Optimizer runs the end-to-end single-image optimization pipeline.
 // It has zero dependency on Wails so both CLI and GUI can use it directly.
 type Optimizer struct {
@@ -23,6 +43,7 @@ type Optimizer struct {
 	Encoder     codec.Encoder
 	Evaluator   codec.QualityEvaluator
 	Butteraugli codec.QualityEvaluator // optional secondary evaluator
+	HelperPool  *codec.HelperPool      // optional persistent in-memory jpegli + ssimulacra2 helper
 }
 
 // Optimize normalizes, resizes, searches candidates, verifies output, and saves atomically.
@@ -108,6 +129,9 @@ func (o *Optimizer) Optimize(
 	if metaBundle != nil && metaBundle.Orientation > 1 {
 		srcImg = imageproc.ApplyOrientation(srcImg, metaBundle.Orientation)
 	}
+	if cb := decodedCallbackFromContext(ctx); cb != nil {
+		cb(srcImg)
+	}
 
 	origW := srcImg.Bounds().Dx()
 	origH := srcImg.Bounds().Dy()
@@ -118,19 +142,25 @@ func (o *Optimizer) Optimize(
 	if err != nil {
 		return OptimizeResult{}, err
 	}
-	refPath := filepath.Join(workDir, "reference.png")
+	var refPath string
+	var refImg16 *image.NRGBA64
+	useHelperRaw16 := o.HelperPool != nil && opts.UseDistance && opts.Use16Bit && o.Butteraugli == nil
 	if opts.Use16Bit {
-		refImg16, err := imageproc.ResizeWithFilter16(srcImg, targetW, targetH, opts.ResizeFilter)
+		refImg16, err = imageproc.ResizeWithFilter16(srcImg, targetW, targetH, opts.ResizeFilter)
 		if err != nil {
 			return OptimizeResult{}, fmt.Errorf("resize image (16-bit): %w", err)
 		}
 		if opts.SharpenAmount > 0 {
 			refImg16 = imageproc.ApplyUnsharpMask16(refImg16, opts.SharpenAmount, opts.SharpenThreshold)
 		}
-		if err := imageproc.WriteLosslessPNG(refPath, refImg16); err != nil {
-			return OptimizeResult{}, fmt.Errorf("write 16-bit reference PNG: %w", err)
+		if !useHelperRaw16 {
+			refPath = filepath.Join(workDir, "reference.ppm")
+			if err := imageproc.WriteLosslessPPM16(refPath, refImg16); err != nil {
+				return OptimizeResult{}, fmt.Errorf("write 16-bit reference PPM: %w", err)
+			}
 		}
 	} else {
+		refPath = filepath.Join(workDir, "reference.png")
 		refImg, err := imageproc.ResizeWithFilter(srcImg, targetW, targetH, opts.ResizeFilter)
 		if err != nil {
 			return OptimizeResult{}, fmt.Errorf("resize image: %w", err)
@@ -143,16 +173,67 @@ func (o *Optimizer) Optimize(
 		}
 	}
 
-	// 4. Search best candidate using the same lossless reference.
-	searchProgress := func(p Progress) {
-		if progress != nil {
-			p.Fraction = 0.20 + p.Fraction*0.70
-			progress(p)
+	// 4. Search best candidate using persistent in-memory helper when available,
+	// otherwise fall back to CLI Encoder/Evaluator.
+	runCLISearch := func() (SearchResult, error) {
+		if refPath == "" && refImg16 != nil {
+			refPath = filepath.Join(workDir, "reference.ppm")
+			if werr := imageproc.WriteLosslessPPM16(refPath, refImg16); werr != nil {
+				return SearchResult{}, fmt.Errorf("write reference PPM: %w", werr)
+			}
 		}
+		searchProgress := func(p Progress) {
+			if progress != nil {
+				p.Fraction = 0.20 + p.Fraction*0.70
+				progress(p)
+			}
+		}
+		return SearchBestCandidateWithButteraugli(ctx, refPath, workDir, o.Encoder, o.Evaluator, o.Butteraugli, opts, searchProgress)
 	}
-	searchRes, err := SearchBestCandidateWithButteraugli(ctx, refPath, workDir, o.Encoder, o.Evaluator, o.Butteraugli, opts, searchProgress)
-	if err != nil {
-		return OptimizeResult{}, err
+
+	var searchRes SearchResult
+	if o.HelperPool != nil && opts.UseDistance && o.Butteraugli == nil {
+		emit("optimizing", 0.35)
+		candPath := filepath.Join(workDir, "helper_best.jpg")
+		var hr codec.HelperResult
+		var herr error
+		if useHelperRaw16 && refImg16 != nil {
+			hr, herr = o.HelperPool.OptimizeRaw16(ctx, refImg16, opts.TargetScore, opts.Prefer444, opts.ProgressiveLevel, opts.MaxAttempts, candPath)
+		} else {
+			hr, herr = o.HelperPool.Optimize(ctx, refPath, opts.TargetScore, opts.Prefer444, opts.ProgressiveLevel, opts.MaxAttempts, candPath)
+		}
+		if herr == nil {
+			searchRes = SearchResult{
+				Best: Candidate{
+					Path:             candPath,
+					Distance:         hr.Distance,
+					Subsampling:      hr.Subsampling,
+					ProgressiveLevel: opts.ProgressiveLevel,
+					SizeBytes:        hr.SizeBytes,
+					Score:            hr.Score,
+				},
+				TargetMet: hr.TargetMet,
+				Attempts:  hr.Attempts,
+			}
+			if !hr.TargetMet {
+				searchRes.Warnings = append(searchRes.Warnings,
+					fmt.Sprintf("target SSIMULACRA2 %.2f not met; best score was %.2f (%s d=%.3f)",
+						opts.TargetScore, hr.Score, hr.Subsampling, hr.Distance))
+			}
+		} else if o.Encoder != nil && o.Evaluator != nil {
+			extraWarnings = append(extraWarnings, fmt.Sprintf("helper fallback: %v", herr))
+			searchRes, err = runCLISearch()
+			if err != nil {
+				return OptimizeResult{}, err
+			}
+		} else {
+			return OptimizeResult{}, herr
+		}
+	} else {
+		searchRes, err = runCLISearch()
+		if err != nil {
+			return OptimizeResult{}, err
+		}
 	}
 
 	// 5. Re-inject rebuilt metadata according to requested mode.

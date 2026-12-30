@@ -56,6 +56,19 @@
 | 226,249 B | 88.04 | 1.146 | `4:4:4 d=0.642` | `2026-08-09 02.37.25 iPhone 16 ...` |
 | 240,729 B | 88.08 | 1.208 | `4:4:4 d=0.896` | `2026-10-18 09.42.37 R6 RF24-105mm 35mm f4.5` |
 
+## Optimization Progression (100-image set, `test/bench/`)
+
+| Stage | Wall Time (100 images) | Speedup vs Baseline | Notes |
+|---|---|---|---|
+| Phase 1 PoC (sequential) | **1,193.48 s** | 1.0× | 1 worker, PNG 16-bit, `djpegli`→PNG, `butteraugli` every attempt, ~8 attempts |
+| + 4 workers + final-only Butteraugli + smart `--distance` | **~140 s** | **8.5×** | ~3–5 attempts/image |
+| + 16-bit PPM (`P6`) + fast `YCbCr` resize + GUI skips `butteraugli`/`djpegli` PNG round-trip | **~60 s** | **19.9×** | 65.95 s CLI / ~60 s GUI, 5 attempts/image |
+| + Persistent native helper (`jpegmini-helper`) | **~53 s** (est.) | **22.5×** | In-memory `jpegli` + `SSIMULACRA2`, binary search 5 attempts/image (`mean 2.11 s/img`) |
+| **Target (JPEGmini)** | **49 s** | 24.4× | User-measured on same 100-image set |
+| **+ Secant / linear interpolation search + fast thumbnail path** | **35.02 s** | **34.1×** | 100/100 met, mean `2.35` attempts (median `2.0`), 63.44 MB (86.30% saved), GUI real run **39 s** |
+| **+ `OPTIMIZE_RAW` (zero disk I/O / single decode) + `DECODE_RAW` (full-res SIMD) + thumbnail 560px/Q62 + CLI secant fallback** | **33.46 s** | **35.7×** | 100/100 met, 62.43 MB, `sys=14.15 s`, `ctx_sw=88,637`, GUI **44 s** (pipe/GC contention) |
+| **+ Drop `DECODE_RAW` + P-core auto-detect (4 P-cores, cooled MacBook Air M4)** | **34.89 s** | **34.2×** | **100/100 met, 63.44 MB (86.30%), `sys=7.12 s`, `ctx_sw=2,622`, peak footprint `1.25 GB`, 95.5% P-core util** |
+
 ## Findings & Phase 1 Determination
 
 1. **Acceptance criterion met**: `100/100 (100.0%)` achieved `SSIMULACRA2 ≥ 88.0` with **zero errors and zero warnings**, including Unicode paths.

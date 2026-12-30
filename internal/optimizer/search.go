@@ -175,7 +175,7 @@ func SearchBestCandidateWithButteraugli(
 		}
 
 		var bDist float64
-		if butteraugli != nil {
+		if butteraugli != nil && opts.MaxButteraugli > 0 {
 			bd, berr := butteraugli.Evaluate(ctx, referencePath, outPath)
 			if berr != nil {
 				if ctx.Err() != nil {
@@ -210,14 +210,22 @@ func SearchBestCandidateWithButteraugli(
 				bestScore = bestOverall.Score
 				bestBytes = bestOverall.SizeBytes
 			}
+			denom := opts.MaxAttempts
+			if useDist && denom > 5 {
+				denom = 5 // smart initial distance typically converges in ~3-5 attempts
+			}
+			frac := float64(totalAttempts) / float64(denom)
+			if frac > 0.98 {
+				frac = 0.98
+			}
 			progress(Progress{
 				Stage:        "optimizing",
 				Attempt:      totalAttempts,
-				MaxAttempts:  opts.MaxAttempts,
+				MaxAttempts:  denom,
 				CurrentScore: score,
 				BestScore:    bestScore,
 				BestBytes:    bestBytes,
-				Fraction:     float64(totalAttempts) / float64(opts.MaxAttempts),
+				Fraction:     frac,
 			})
 		}
 
@@ -230,32 +238,119 @@ func SearchBestCandidateWithButteraugli(
 			return totalAttempts < opts.MaxAttempts && (totalAttempts-startAttempts) < modeLimit
 		}
 
-		// Lower distance = higher quality. Search [0.10, 3.00].
-		lo, hi := 0.10, 3.00
-		if c, ok, err := tryEncode(sub, 0, 0.80, true); err != nil {
-			return err
-		} else if ok {
-			if c.Score >= opts.TargetScore {
-				lo = 0.80 // can try higher distance (smaller file)
+		// Secant / linear interpolation search matching jpegmini-helper.
+		sweetHi := opts.TargetScore + 0.35
+		aim := opts.TargetScore + 0.08
+		dLo, sLo, hasLo := 0.10, -1e9, false // passing side (score >= target)
+		dHi, sHi, hasHi := 3.00, 1e9, false  // failing side (score < target)
+
+		updateBounds := func(d, s float64) {
+			if s >= opts.TargetScore {
+				if !hasLo || d > dLo {
+					dLo, sLo, hasLo = d, s, true
+				}
 			} else {
-				hi = 0.80 // need lower distance (higher quality)
+				if !hasHi || d < dHi {
+					dHi, sHi, hasHi = d, s, true
+				}
 			}
 		}
 
-		for canTry() && (hi-lo) >= 0.01 {
-			mid := math.Round(((lo+hi)/2)*1000) / 1000
-			c, ok, err := tryEncode(sub, 0, mid, true)
+		prevD := initialDistanceGuess(opts.TargetScore)
+		prevS := 0.0
+		havePrev := false
+		if canTry() {
+			if c, ok, err := tryEncode(sub, 0, prevD, true); err != nil {
+				return err
+			} else if ok {
+				prevS = c.Score
+				havePrev = true
+				updateBounds(prevD, c.Score)
+				if c.Score >= opts.TargetScore && c.Score <= sweetHi {
+					return nil
+				}
+			}
+		}
+
+		lastD, lastS, haveTwo := prevD, prevS, false
+		for step := 0; step < 5 && canTry(); step++ {
+			var nextD float64
+			if hasLo && hasHi {
+				ds := sLo - sHi
+				if math.Abs(ds) > 0.05 {
+					t := (aim - sHi) / ds
+					if t < 0.15 {
+						t = 0.15
+					} else if t > 0.85 {
+						t = 0.85
+					}
+					nextD = dHi + t*(dLo-dHi)
+				} else {
+					nextD = 0.5 * (dLo + dHi)
+				}
+			} else if haveTwo && math.Abs(lastS-prevS) > 0.05 {
+				slope := (lastS - prevS) / (lastD - prevD)
+				delta := (aim - lastS) / slope
+				if delta < -0.45 {
+					delta = -0.45
+				} else if delta > 0.45 {
+					delta = 0.45
+				}
+				nextD = lastD + delta
+			} else if havePrev {
+				delta := (aim - prevS) / -10.0
+				if delta < -0.35 {
+					delta = -0.35
+				} else if delta > 0.35 {
+					delta = 0.35
+				}
+				nextD = prevD + delta
+			} else {
+				nextD = 0.55
+			}
+
+			if nextD < 0.10 {
+				nextD = 0.10
+			} else if nextD > 3.00 {
+				nextD = 3.00
+			}
+			nextD = math.Round(nextD*1000) / 1000
+			if hasLo && hasHi && math.Abs(dHi-dLo) < 0.025 {
+				break
+			}
+			if havePrev && math.Abs(nextD-lastD) < 0.008 {
+				if lastS >= opts.TargetScore {
+					nextD = math.Min(3.00, lastD+0.02)
+				} else {
+					nextD = math.Max(0.10, lastD-0.02)
+				}
+			}
+
+			c, ok, err := tryEncode(sub, 0, nextD, true)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				hi = mid
 				continue
 			}
-			if c.Score >= opts.TargetScore {
-				lo = mid
-			} else {
-				hi = mid
+			updateBounds(nextD, c.Score)
+			prevD, prevS = lastD, lastS
+			lastD, lastS = nextD, c.Score
+			havePrev = true
+			haveTwo = true
+
+			if c.Score >= opts.TargetScore && c.Score <= sweetHi {
+				return nil
+			}
+			if hasLo && hasHi && math.Abs(dHi-dLo) < 0.03 {
+				return nil
+			}
+		}
+
+		if bestMeeting == nil && canTry() {
+			_, _, err := tryEncode(sub, 0, 0.15, true)
+			if err != nil {
+				return err
 			}
 		}
 		return nil
@@ -372,7 +467,23 @@ func SearchBestCandidateWithButteraugli(
 		}
 	}
 
+	// Evaluate Butteraugli once on the winning candidate if not already evaluated per attempt.
+	evalFinalButteraugli := func(cand *Candidate) {
+		if butteraugli == nil || cand == nil || cand.ButteraugliDistance > 0 {
+			return
+		}
+		bd, berr := butteraugli.Evaluate(ctx, referencePath, cand.Path)
+		if berr != nil {
+			warnings = append(warnings, fmt.Sprintf("butteraugli final eval failed: %v", berr))
+			return
+		}
+		if !math.IsNaN(bd) && !math.IsInf(bd, 0) {
+			cand.ButteraugliDistance = bd
+		}
+	}
+
 	if bestMeeting != nil {
+		evalFinalButteraugli(bestMeeting)
 		return SearchResult{
 			Best:      *bestMeeting,
 			TargetMet: true,
@@ -381,6 +492,7 @@ func SearchBestCandidateWithButteraugli(
 		}, nil
 	}
 	if bestOverall != nil {
+		evalFinalButteraugli(bestOverall)
 		warnings = append(warnings, fmt.Sprintf("target SSIMULACRA2 %.2f not met; best score was %.2f (%s q=%d d=%.3f)",
 			opts.TargetScore, bestOverall.Score, bestOverall.Subsampling, bestOverall.Quality, bestOverall.Distance))
 		return SearchResult{
@@ -392,6 +504,27 @@ func SearchBestCandidateWithButteraugli(
 	}
 
 	return SearchResult{}, fmt.Errorf("no valid JPEG candidate could be produced after %d attempts", totalAttempts)
+}
+
+// initialDistanceGuess estimates a starting cjpegli --distance from the target SSIMULACRA2 score
+// based on our 100-image benchmark curve (e.g. 88 -> ~0.55, 85 -> ~0.90, 90 -> ~0.35).
+func initialDistanceGuess(targetScore float64) float64 {
+	switch {
+	case targetScore >= 92:
+		return 0.25
+	case targetScore >= 90:
+		return 0.35
+	case targetScore >= 88:
+		return 0.55
+	case targetScore >= 86:
+		return 0.72
+	case targetScore >= 84:
+		return 0.95
+	case targetScore >= 80:
+		return 1.35
+	default:
+		return 1.80
+	}
 }
 
 func isBetterMeeting(a, b Candidate, prefer444 bool) bool {

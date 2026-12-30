@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
-	"io/fs"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nokura-dev/goJPEGmini/internal/config"
+	"github.com/nokura-dev/goJPEGmini/internal/jobs"
+	"github.com/nokura-dev/goJPEGmini/internal/optimizer"
+	"github.com/nokura-dev/goJPEGmini/internal/stats"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -24,7 +32,7 @@ const (
 	MetadataStrip     MetadataMode = "strip"
 )
 
-// Settings mirrors the planned config.json structure.
+// Settings mirrors the persisted configuration exposed to the frontend.
 type Settings struct {
 	OutputDirectory string       `json:"outputDirectory"`
 	MaxLongEdge     int          `json:"maxLongEdge"`
@@ -32,33 +40,35 @@ type Settings struct {
 	MetadataMode    MetadataMode `json:"metadataMode"`
 }
 
-// Statistics tracks cumulative results across completed runs.
+// Statistics exposes cumulative persisted statistics to the frontend.
 type Statistics struct {
 	TotalSavedBytes int64 `json:"totalSavedBytes"`
 	TotalPhotos     int   `json:"totalPhotos"`
+	FailedCount     int   `json:"failedCount"`
+	CanceledCount   int   `json:"canceledCount"`
 }
 
 // AddFilesResult reports how AddFiles handled a drop/selection request.
 type AddFilesResult struct {
-	Status  string `json:"status"` // "started" | "awaiting_output" | "empty" | "queued"
+	Status  string `json:"status"` // "started" | "awaiting_output" | "empty" | "queued" | "error"
 	Count   int    `json:"count"`
 	Message string `json:"message,omitempty"`
 }
 
-// ProgressEvent is emitted during mock/real batch processing.
+// ProgressEvent is emitted during real batch processing.
 type ProgressEvent struct {
 	BatchID       int     `json:"batchId"`
 	State         string  `json:"state"` // "processing"
 	Processed     int     `json:"processed"`
 	Total         int     `json:"total"`
 	Fraction      float64 `json:"fraction"`      // 0..1 progress
-	ReductionRate float64 `json:"reductionRate"` // signed ratio, e.g. 0.42 or -0.05
-	SavedBytes    int64   `json:"savedBytes"`    // signed bytes (original - output)
+	ReductionRate float64 `json:"reductionRate"` // signed ratio (saved / orig)
+	SavedBytes    int64   `json:"savedBytes"`    // signed bytes (orig - out)
 	CurrentFile   string  `json:"currentFile"`
 	Errors        int     `json:"errors"`
 }
 
-// BatchCompletedEvent is emitted when a batch finishes or is canceled.
+// BatchCompletedEvent is emitted when all active jobs finish or are canceled.
 type BatchCompletedEvent struct {
 	BatchID       int     `json:"batchId"`
 	State         string  `json:"state"` // "completed" | "canceled" | "error"
@@ -71,44 +81,103 @@ type BatchCompletedEvent struct {
 	Message       string  `json:"message,omitempty"`
 }
 
+// EngineStatus describes whether bundled native tools are available.
+type EngineStatus struct {
+	Ready   bool   `json:"ready"`
+	Message string `json:"message"`
+}
+
+// ThumbnailEvent carries a lightweight completed-photo thumbnail for the animated stack.
+type ThumbnailEvent struct {
+	BatchID  int    `json:"batchId"`
+	FileName string `json:"fileName"`
+	DataURL  string `json:"dataUrl"`
+}
+
 func init() {
 	application.RegisterEvent[ProgressEvent]("job:progress")
 	application.RegisterEvent[BatchCompletedEvent]("batch:completed")
+	application.RegisterEvent[ThumbnailEvent]("job:thumbnail")
 	application.RegisterEvent[[]string]("files:dropped")
 	application.RegisterEvent[Settings]("settings:updated")
 	application.RegisterEvent[Statistics]("stats:updated")
 }
 
-// Service exposes the Go API to the Wails v3 frontend.
-// In Phase 0 it implements native dialogs, window controls, and mock processing
-// without depending on native codec binaries.
+// Service bridges the Wails v3 GUI to the independent optimizer, jobs, config, and stats packages.
 type Service struct {
 	mu      sync.Mutex
 	app     *application.App
 	window  *application.WebviewWindow
-	batchID int
 
-	settings Settings
-	stats    Statistics
+	configPath string
+	cfg        config.Config
+	statsStore *stats.Store
 
+	opt          *optimizer.Optimizer
+	engineStatus EngineStatus
+
+	queue      *jobs.Queue
+	activeCtx  context.Context
+	batchID    int
 	processing bool
-	cancelFunc context.CancelFunc
+	canceled   bool
+
+	batchTotal     int
+	batchProcessed int
+	batchErrors    int
+	batchWarnings  int
+	batchOrigBytes int64
+	batchSaved     int64
+	batchMaxFrac   float64
+	inFlightFrac   map[int64]float64
+	lastEmitTime   time.Time
 }
 
-// NewService creates a Service with default Phase 0 state.
+// NewService initializes config, stats, and native codec resolution.
 func NewService() *Service {
-	return &Service{
-		settings: Settings{
-			OutputDirectory: "", // Initial value is blank per SPEC.md
-			MaxLongEdge:     1600,
-			TargetScore:     88,
-			MetadataMode:    MetadataKeep,
-		},
-		stats: Statistics{
-			TotalSavedBytes: 0,
-			TotalPhotos:     0,
-		},
+	cfgPath, _ := config.DefaultPath()
+	loadedCfg := config.Default()
+	if cfgPath != "" {
+		if c, _, _, err := config.Load(cfgPath); err == nil {
+			loadedCfg = c
+		}
 	}
+
+	statsPath, _ := stats.DefaultPath()
+	loadedStats := stats.Default()
+	if statsPath != "" {
+		if st, _, _, err := stats.Load(statsPath); err == nil {
+			loadedStats = st
+		}
+	}
+
+	opt, status := buildOptimizer()
+
+	return &Service{
+		configPath:   cfgPath,
+		cfg:          loadedCfg,
+		statsStore:   stats.NewStore(statsPath, loadedStats),
+		opt:          opt,
+		engineStatus: status,
+		inFlightFrac: make(map[int64]float64),
+	}
+}
+
+func buildOptimizer() (*optimizer.Optimizer, EngineStatus) {
+	opt, info, err := optimizer.NewDefaultOptimizer(optimizer.EngineConfig{
+		AllowPATHFallback: true,
+		UseExternalDecode: false, // Go stdlib JPEG decode directly to *image.YCbCr avoids temp PNG overhead
+		UseButteraugli:    false,
+		UseHelper:         true,
+	})
+	if err != nil {
+		return nil, EngineStatus{Ready: false, Message: err.Error()}
+	}
+	statusMsg := "Jpegli + SSIMULACRA2 ready"
+	if info.HasHelper {
+		statusMsg = "In-memory helper ready (fast mode)"
+	}
+	return opt, EngineStatus{Ready: true, Message: statusMsg}
 }
 
 // Attach wires the Wails app and main window instances after creation.
@@ -119,59 +188,71 @@ func (s *Service) Attach(app *application.App, window *application.WebviewWindow
 	s.window = window
 }
 
+// GetEngineStatus returns readiness of the bundled native codec tools.
+func (s *Service) GetEngineStatus() EngineStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.engineStatus
+}
+
 // GetSettings returns the current settings snapshot.
 func (s *Service) GetSettings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.settings
+	return cfgToSettings(s.cfg)
 }
 
-// SaveSettings validates and updates settings in memory (persisted in Phase 2).
+// SaveSettings validates, updates, and atomically persists settings.
 func (s *Service) SaveSettings(next Settings) (Settings, error) {
 	if next.MaxLongEdge < 1 {
 		return s.GetSettings(), fmt.Errorf("maxLongEdge must be a positive integer")
 	}
-	if next.TargetScore != 85 && next.TargetScore != 88 && next.TargetScore != 90 {
-		if next.TargetScore < 1 || next.TargetScore > 100 {
-			return s.GetSettings(), fmt.Errorf("targetScore must be between 1 and 100")
-		}
+	if next.TargetScore < 1 || next.TargetScore > 100 {
+		return s.GetSettings(), fmt.Errorf("targetScore must be between 1 and 100")
 	}
-	switch next.MetadataMode {
-	case MetadataKeep, MetadataRemoveGPS, MetadataStrip:
-	default:
+	if !optimizer.MetadataMode(next.MetadataMode).IsValid() {
 		return s.GetSettings(), fmt.Errorf("invalid metadataMode: %s", next.MetadataMode)
 	}
 
 	s.mu.Lock()
-	s.settings = next
+	updatedCfg := s.cfg
+	updatedCfg.Export.Directory = next.OutputDirectory
+	updatedCfg.Resize.MaxLongEdge = next.MaxLongEdge
+	updatedCfg.Optimization.TargetScore = float64(next.TargetScore)
+	updatedCfg.Metadata.Mode = optimizer.MetadataMode(next.MetadataMode)
+	cfgPath := s.configPath
 	app := s.app
+	s.cfg = updatedCfg
 	s.mu.Unlock()
 
+	if cfgPath != "" {
+		if err := config.Save(cfgPath, updatedCfg); err != nil {
+			return next, err
+		}
+	}
 	if app != nil {
 		app.Event.Emit("settings:updated", next)
 	}
 	return next, nil
 }
 
-// GetStatistics returns the current cumulative statistics.
+// GetStatistics returns the persisted cumulative statistics.
 func (s *Service) GetStatistics() Statistics {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.stats
+	return statsToDTO(s.statsStore.Snapshot())
 }
 
-// ResetStatistics clears cumulative statistics.
+// ResetStatistics clears persisted cumulative statistics.
 func (s *Service) ResetStatistics() Statistics {
+	st, _ := s.statsStore.Reset()
+	dto := statsToDTO(st)
+
 	s.mu.Lock()
-	s.stats = Statistics{}
-	stats := s.stats
 	app := s.app
 	s.mu.Unlock()
-
 	if app != nil {
-		app.Event.Emit("stats:updated", stats)
+		app.Event.Emit("stats:updated", dto)
 	}
-	return stats
+	return dto
 }
 
 // SelectOutputFolder opens the native directory chooser and saves the selected folder.
@@ -179,7 +260,7 @@ func (s *Service) SelectOutputFolder() (string, error) {
 	s.mu.Lock()
 	app := s.app
 	win := s.window
-	currentDir := s.settings.OutputDirectory
+	currentDir := s.cfg.Export.Directory
 	s.mu.Unlock()
 
 	if app == nil {
@@ -207,15 +288,19 @@ func (s *Service) SelectOutputFolder() (string, error) {
 	}
 
 	s.mu.Lock()
-	s.settings.OutputDirectory = dir
-	updated := s.settings
+	s.cfg.Export.Directory = dir
+	updated := cfgToSettings(s.cfg)
+	cfgPath := s.configPath
 	s.mu.Unlock()
 
+	if cfgPath != "" {
+		_ = config.Save(cfgPath, s.cfg)
+	}
 	app.Event.Emit("settings:updated", updated)
 	return dir, nil
 }
 
-// SelectFiles opens the native multi-file JPEG chooser and starts processing if output is set.
+// SelectFiles opens the native multi-file JPEG chooser.
 func (s *Service) SelectFiles() ([]string, error) {
 	s.mu.Lock()
 	app := s.app
@@ -235,21 +320,20 @@ func (s *Service) SelectFiles() ([]string, error) {
 		dialog.AttachToWindow(win)
 	}
 
-	files, err := dialog.PromptForMultipleSelection()
-	if err != nil {
-		return nil, err
-	}
-	return files, nil
+	return dialog.PromptForMultipleSelection()
 }
 
-// AddFiles scans dropped/selected paths recursively for JPEG files and starts mock processing.
+// AddFiles scans dropped/selected paths recursively and enqueues real optimization jobs.
 func (s *Service) AddFiles(paths []string) AddFilesResult {
 	if len(paths) == 0 {
 		return AddFilesResult{Status: "empty", Message: "No files or folders provided."}
 	}
 
 	s.mu.Lock()
-	outDir := s.settings.OutputDirectory
+	outDir := s.cfg.Export.Directory
+	engineReady := s.engineStatus.Ready
+	engineMsg := s.engineStatus.Message
+	cfgSnap := s.cfg
 	s.mu.Unlock()
 
 	if strings.TrimSpace(outDir) == "" {
@@ -259,7 +343,6 @@ func (s *Service) AddFiles(paths []string) AddFilesResult {
 			Message: "Select an output folder before optimizing.",
 		}
 	}
-
 	if _, err := os.Stat(outDir); err != nil {
 		return AddFilesResult{
 			Status:  "awaiting_output",
@@ -267,64 +350,87 @@ func (s *Service) AddFiles(paths []string) AddFilesResult {
 			Message: "Output folder is unavailable. Please select a valid folder.",
 		}
 	}
+	if !engineReady {
+		return AddFilesResult{
+			Status:  "error",
+			Message: engineMsg,
+		}
+	}
 
-	jpegs := collectJPEGs(paths)
-	if len(jpegs) == 0 {
+	scanRes, err := jobs.ScanInputs(paths, outDir)
+	if err != nil {
+		return AddFilesResult{
+			Status:  "error",
+			Message: err.Error(),
+		}
+	}
+	if len(scanRes.Items) == 0 {
 		return AddFilesResult{
 			Status:  "empty",
 			Count:   0,
-			Message: "No .jpg or .jpeg files found.",
+			Message: "No valid .jpg or .jpeg files found.",
 		}
 	}
 
-	s.startMockBatch(jpegs, "normal")
-	return AddFilesResult{
-		Status: "started",
-		Count:  len(jpegs),
+	opts := optimizer.DefaultOptimizeOptions()
+	opts.MaxLongEdge = cfgSnap.Resize.MaxLongEdge
+	opts.TargetScore = cfgSnap.Optimization.TargetScore
+	opts.MaxAttempts = cfgSnap.Optimization.MaxAttempts
+	opts.MetadataMode = cfgSnap.Metadata.Mode
+
+	s.mu.Lock()
+	wasProcessing := s.processing
+	if !wasProcessing {
+		s.batchID++
+		s.processing = true
+		s.canceled = false
+		s.batchTotal = 0
+		s.batchProcessed = 0
+		s.batchErrors = 0
+		s.batchWarnings = len(scanRes.Warnings)
+		s.batchOrigBytes = 0
+		s.batchSaved = 0
+		s.batchMaxFrac = 0
+		s.inFlightFrac = make(map[int64]float64)
+		s.lastEmitTime = time.Time{}
+
+		s.queue = jobs.NewQueue(cfgSnap.Optimization.Workers, s.runJob, s.handleJobResult)
+		s.activeCtx = context.Background()
+		s.queue.Start(s.activeCtx)
+	} else {
+		s.batchWarnings += len(scanRes.Warnings)
 	}
+	s.batchTotal += len(scanRes.Items)
+	total := s.batchTotal
+	q := s.queue
+	s.mu.Unlock()
+
+	q.Enqueue(scanRes.Items, opts)
+
+	if wasProcessing {
+		return AddFilesResult{Status: "queued", Count: total}
+	}
+	return AddFilesResult{Status: "started", Count: total}
 }
 
-// SimulateBatch runs a Phase 0 mock batch to test UI states:
-// mode can be "normal", "negative" (size increase), or "error".
-func (s *Service) SimulateBatch(mode string) AddFilesResult {
-	var files []string
-	switch mode {
-	case "negative":
-		files = []string{
-			"IMG_1001.jpg", "IMG_1002.jpg", "IMG_1003.jpg", "IMG_1004.jpg",
-			"IMG_1005.jpg", "IMG_1006.jpg",
-		}
-	case "error":
-		files = []string{
-			"DSC_0101.JPG", "corrupt_sample.jpg", "DSC_0103.JPG",
-			"cmyk_no_icc.jpg", "DSC_0105.JPG", "DSC_0106.JPG",
-		}
-	default:
-		mode = "normal"
-		files = make([]string, 24)
-		for i := range files {
-			files[i] = fmt.Sprintf("IMG_%04d.jpg", i+1)
-		}
-	}
-
-	s.startMockBatch(files, mode)
-	return AddFilesResult{Status: "started", Count: len(files)}
-}
-
-// CancelProcessing cancels the active batch immediately.
+// CancelProcessing cancels active and queued jobs immediately.
 func (s *Service) CancelProcessing() {
 	s.mu.Lock()
-	cancel := s.cancelFunc
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if !s.processing || s.queue == nil {
+		s.mu.Unlock()
+		return
 	}
+	s.canceled = true
+	q := s.queue
+	s.mu.Unlock()
+
+	q.Cancel()
 }
 
 // OpenOutputFolder opens the configured output directory in the OS file manager.
 func (s *Service) OpenOutputFolder() error {
 	s.mu.Lock()
-	dir := s.settings.OutputDirectory
+	dir := s.cfg.Export.Directory
 	s.mu.Unlock()
 
 	if strings.TrimSpace(dir) == "" {
@@ -374,177 +480,277 @@ func (s *Service) WindowClose() {
 	}
 }
 
-func (s *Service) startMockBatch(files []string, mode string) {
+func (s *Service) runJob(ctx context.Context, job jobs.Job, _ optimizer.ProgressFunc) (optimizer.OptimizeResult, error) {
+	fileName := filepath.Base(job.SourcePath)
+
+	// Reuse the already-decoded, orientation-corrected image from optimizer (no double JPEG decode).
 	s.mu.Lock()
-	if s.cancelFunc != nil {
-		s.cancelFunc()
-	}
-	s.batchID++
-	batchID := s.batchID
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancelFunc = cancel
-	s.processing = true
 	app := s.app
+	bID := s.batchID
 	s.mu.Unlock()
-
-	go func() {
-		total := len(files)
-		var origTotal int64
-		var savedTotal int64
-		var errCount int
-		var processed int
-
-		for i, name := range files {
-			select {
-			case <-ctx.Done():
-				s.finishBatch(batchID, "canceled", processed, total, origTotal, savedTotal, errCount, 0, "Canceled by user.")
-				return
-			case <-time.After(110 * time.Millisecond):
-			}
-
-			processed = i + 1
-			var origBytes int64 = 6_800_000
-			var savedBytes int64
-
-			switch mode {
-			case "negative":
-				origBytes = 1_200_000
-				savedBytes = -420_000 // -0.42 MB per file (size increase test)
-			case "error":
-				if i == 1 || i == 3 {
-					errCount++
-					savedBytes = 0
-					origBytes = 0
-				} else {
-					savedBytes = 3_950_000
-				}
-			default:
-				savedBytes = 5_350_833 // ~78% reduction on 24 photos (~128.42 MB)
-			}
-
-			origTotal += origBytes
-			savedTotal += savedBytes
-
-			var rate float64
-			if origTotal > 0 {
-				rate = float64(savedTotal) / float64(origTotal)
-			}
-
-			if app != nil {
-				app.Event.Emit("job:progress", ProgressEvent{
-					BatchID:       batchID,
-					State:         "processing",
-					Processed:     processed,
-					Total:         total,
-					Fraction:      float64(processed) / float64(total),
-					ReductionRate: rate,
-					SavedBytes:    savedTotal,
-					CurrentFile:   filepath.Base(name),
-					Errors:        errCount,
-				})
-			}
-		}
-
-		state := "completed"
-		msg := ""
-		if errCount > 0 {
-			msg = fmt.Sprintf("Completed with %d error(s).", errCount)
-		}
-		s.finishBatch(batchID, state, processed, total, origTotal, savedTotal, errCount, 0, msg)
-	}()
-}
-
-func (s *Service) finishBatch(
-	batchID int,
-	state string,
-	processed, total int,
-	origTotal, savedTotal int64,
-	errCount, warnCount int,
-	msg string,
-) {
-	var rate float64
-	if origTotal > 0 {
-		rate = float64(savedTotal) / float64(origTotal)
-	}
-
-	s.mu.Lock()
-	// Update cumulative stats only for succeeded items
-	succeeded := processed - errCount
-	if succeeded > 0 {
-		s.stats.TotalSavedBytes += savedTotal
-		s.stats.TotalPhotos += succeeded
-	}
-	stats := s.stats
-	if s.batchID == batchID {
-		s.processing = false
-		s.cancelFunc = nil
-	}
-	app := s.app
-	s.mu.Unlock()
-
 	if app != nil {
-		app.Event.Emit("stats:updated", stats)
-		app.Event.Emit("batch:completed", BatchCompletedEvent{
-			BatchID:       batchID,
-			State:         state,
+		ctx = optimizer.WithDecodedCallback(ctx, func(img image.Image) {
+			go func(batchID int, decoded image.Image, name string) {
+				if dataURL, err := makeThumbnailFromImage(decoded, 560); err == nil && dataURL != "" {
+					app.Event.Emit("job:thumbnail", ThumbnailEvent{
+						BatchID:  batchID,
+						FileName: name,
+						DataURL:  dataURL,
+					})
+				}
+			}(bID, img, fileName)
+		})
+	}
+
+	onProgress := func(p optimizer.Progress) {
+		s.mu.Lock()
+		if !s.processing {
+			s.mu.Unlock()
+			return
+		}
+		if s.inFlightFrac == nil {
+			s.inFlightFrac = make(map[int64]float64)
+		}
+		s.inFlightFrac[job.ID] = p.Fraction
+
+		// Rate-limit frequent progress events (~25/sec) except at completion.
+		now := time.Now()
+		if p.Fraction < 1.0 && !s.lastEmitTime.IsZero() && now.Sub(s.lastEmitTime) < 40*time.Millisecond {
+			s.mu.Unlock()
+			return
+		}
+		s.lastEmitTime = now
+
+		frac := s.computeAggregatedFractionLocked()
+		total := s.batchTotal
+		processed := s.batchProcessed
+		var rate float64
+		if s.batchOrigBytes > 0 {
+			rate = float64(s.batchSaved) / float64(s.batchOrigBytes)
+		}
+		ev := ProgressEvent{
+			BatchID:       s.batchID,
+			State:         "processing",
 			Processed:     processed,
 			Total:         total,
+			Fraction:      frac,
 			ReductionRate: rate,
-			SavedBytes:    savedTotal,
-			Errors:        errCount,
-			Warnings:      warnCount,
-			Message:       msg,
+			SavedBytes:    s.batchSaved,
+			CurrentFile:   fmt.Sprintf("%s (%s)", fileName, p.Stage),
+			Errors:        s.batchErrors,
+		}
+		app := s.app
+		s.mu.Unlock()
+
+		if app != nil {
+			app.Event.Emit("job:progress", ev)
+		}
+	}
+	return s.opt.Optimize(ctx, job.SourcePath, job.OutputPath, job.Options, onProgress)
+}
+
+func (s *Service) handleJobResult(jr jobs.JobResult) {
+	var updatedStats stats.Stats
+	switch jr.Job.State {
+	case jobs.StateCompleted:
+		updatedStats, _ = s.statsStore.RecordSuccess(jr.Result.OriginalBytes, jr.Result.OutputBytes)
+	case jobs.StateFailed:
+		updatedStats, _ = s.statsStore.RecordFailure()
+	case jobs.StateCanceled:
+		updatedStats, _ = s.statsStore.RecordCanceled()
+	default:
+		updatedStats = s.statsStore.Snapshot()
+	}
+
+	s.mu.Lock()
+	delete(s.inFlightFrac, jr.Job.ID)
+	s.batchProcessed++
+	switch jr.Job.State {
+	case jobs.StateCompleted:
+		s.batchOrigBytes += jr.Result.OriginalBytes
+		s.batchSaved += jr.Result.SavedBytes
+		s.batchWarnings += len(jr.Result.Warnings)
+	case jobs.StateFailed:
+		s.batchErrors++
+	}
+
+	batchID := s.batchID
+	processed := s.batchProcessed
+	total := s.batchTotal
+	errors := s.batchErrors
+	warnings := s.batchWarnings
+	origBytes := s.batchOrigBytes
+	savedBytes := s.batchSaved
+	canceled := s.canceled
+	app := s.app
+	frac := 1.0
+	done := processed >= total
+	if !done {
+		frac = s.computeAggregatedFractionLocked()
+	} else {
+		s.processing = false
+		s.batchMaxFrac = 1.0
+		q := s.queue
+		s.queue = nil
+		if q != nil {
+			go q.WaitClose()
+		}
+	}
+	s.mu.Unlock()
+
+	var rate float64
+	if origBytes > 0 {
+		rate = float64(savedBytes) / float64(origBytes)
+	}
+
+	if app == nil {
+		return
+	}
+	app.Event.Emit("stats:updated", statsToDTO(updatedStats))
+
+	if !done {
+		app.Event.Emit("job:progress", ProgressEvent{
+			BatchID:       batchID,
+			State:         "processing",
+			Processed:     processed,
+			Total:         total,
+			Fraction:      frac,
+			ReductionRate: rate,
+			SavedBytes:    savedBytes,
+			CurrentFile:   filepath.Base(jr.Job.SourcePath),
+			Errors:        errors,
 		})
+		return
+	}
+
+	state := "completed"
+	msg := ""
+	if canceled {
+		state = "canceled"
+		msg = "Canceled by user."
+	} else if errors > 0 {
+		state = "error"
+		msg = fmt.Sprintf("Completed with %d error(s).", errors)
+	}
+	app.Event.Emit("batch:completed", BatchCompletedEvent{
+		BatchID:       batchID,
+		State:         state,
+		Processed:     processed,
+		Total:         total,
+		ReductionRate: rate,
+		SavedBytes:    savedBytes,
+		Errors:        errors,
+		Warnings:      warnings,
+		Message:       msg,
+	})
+}
+
+func (s *Service) computeAggregatedFractionLocked() float64 {
+	if s.batchTotal <= 0 {
+		return 0
+	}
+	var activeSum float64
+	for _, f := range s.inFlightFrac {
+		activeSum += f
+	}
+	frac := (float64(s.batchProcessed) + activeSum) / float64(s.batchTotal)
+	if frac > 0.99 {
+		frac = 0.99
+	}
+	if frac < s.batchMaxFrac {
+		return s.batchMaxFrac
+	}
+	s.batchMaxFrac = frac
+	return frac
+}
+
+func makeThumbnailFromImage(img image.Image, maxEdge int) (string, error) {
+	if img == nil {
+		return "", fmt.Errorf("nil image")
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	long := w
+	if h > long {
+		long = h
+	}
+	dst := img
+	if long > maxEdge {
+		scale := float64(maxEdge) / float64(long)
+		nw := int(float64(w)*scale + 0.5)
+		nh := int(float64(h)*scale + 0.5)
+		if nw < 1 {
+			nw = 1
+		}
+		if nh < 1 {
+			nh = 1
+		}
+		small := image.NewNRGBA(image.Rect(0, 0, nw, nh))
+		switch typed := img.(type) {
+		case *image.YCbCr:
+			for y := 0; y < nh; y++ {
+				sy := b.Min.Y + (y*h)/nh
+				rowOff := y * small.Stride
+				for x := 0; x < nw; x++ {
+					sx := b.Min.X + (x*w)/nw
+					yi := typed.YOffset(sx, sy)
+					ci := typed.COffset(sx, sy)
+					r, g, bl := color.YCbCrToRGB(typed.Y[yi], typed.Cb[ci], typed.Cr[ci])
+					off := rowOff + x*4
+					small.Pix[off] = r
+					small.Pix[off+1] = g
+					small.Pix[off+2] = bl
+					small.Pix[off+3] = 255
+				}
+			}
+		case *image.NRGBA:
+			for y := 0; y < nh; y++ {
+				sy := b.Min.Y + (y*h)/nh
+				srcRow := (sy - typed.Rect.Min.Y) * typed.Stride
+				dstRow := y * small.Stride
+				for x := 0; x < nw; x++ {
+					sx := b.Min.X + (x*w)/nw
+					so := srcRow + (sx-typed.Rect.Min.X)*4
+					do := dstRow + x*4
+					small.Pix[do] = typed.Pix[so]
+					small.Pix[do+1] = typed.Pix[so+1]
+					small.Pix[do+2] = typed.Pix[so+2]
+					small.Pix[do+3] = 255
+				}
+			}
+		default:
+			for y := 0; y < nh; y++ {
+				sy := b.Min.Y + (y*h)/nh
+				for x := 0; x < nw; x++ {
+					sx := b.Min.X + (x*w)/nw
+					small.Set(x, y, color.NRGBAModel.Convert(img.At(sx, sy)))
+				}
+			}
+		}
+		dst = small
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 62}); err != nil {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+func cfgToSettings(c config.Config) Settings {
+	return Settings{
+		OutputDirectory: c.Export.Directory,
+		MaxLongEdge:     c.Resize.MaxLongEdge,
+		TargetScore:     int(c.Optimization.TargetScore),
+		MetadataMode:    MetadataMode(c.Metadata.Mode),
 	}
 }
 
-func collectJPEGs(paths []string) []string {
-	var result []string
-	seen := make(map[string]struct{})
-
-	addIfJPEG := func(p string) {
-		ext := strings.ToLower(filepath.Ext(p))
-		if ext != ".jpg" && ext != ".jpeg" {
-			return
-		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			abs = p
-		}
-		if _, ok := seen[abs]; ok {
-			return
-		}
-		seen[abs] = struct{}{}
-		result = append(result, abs)
+func statsToDTO(s stats.Stats) Statistics {
+	return Statistics{
+		TotalSavedBytes: s.TotalSavedBytes,
+		TotalPhotos:     s.TotalPhotos,
+		FailedCount:     s.FailedCount,
+		CanceledCount:   s.CanceledCount,
 	}
-
-	for _, p := range paths {
-		info, err := os.Lstat(p)
-		if err != nil {
-			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		if !info.IsDir() {
-			addIfJPEG(p)
-			continue
-		}
-		_ = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.Type()&os.ModeSymlink != 0 {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !d.IsDir() {
-				addIfJPEG(path)
-			}
-			return nil
-		})
-	}
-	return result
 }
